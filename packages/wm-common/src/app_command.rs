@@ -6,7 +6,7 @@ use tracing::Level;
 use uuid::Uuid;
 use wm_platform::{Delta, Direction, LengthValue, OpacityValue};
 
-use crate::TilingDirection;
+use crate::{TilingDirection, TilingLayout};
 
 const VERSION: &str = env!("VERSION_NUMBER");
 
@@ -144,6 +144,7 @@ pub enum SubscribableEvent {
   MonitorUpdated,
   MonitorRemoved,
   TilingDirectionChanged,
+  TilingLayoutChanged,
   UserConfigChanged,
   WindowManaged,
   WindowUnmanaged,
@@ -231,9 +232,14 @@ pub enum InvokeCommand {
   ToggleMinimized,
   ToggleTiling,
   ToggleTilingDirection,
+  ToggleTilingLayout,
   SetTilingDirection {
     #[clap(required = true)]
     tiling_direction: TilingDirection,
+  },
+  SetTilingLayout {
+    #[clap(required = true)]
+    tiling_layout: TilingLayout,
   },
   WmCycleFocus {
     #[clap(long, default_value_t = false)]

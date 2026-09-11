@@ -18,7 +18,7 @@ use crate::{
   commands::{
     container::{
       focus_container_by_id, focus_in_direction, set_tiling_direction,
-      toggle_tiling_direction,
+      set_tiling_layout, toggle_tiling_direction, toggle_tiling_layout,
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
@@ -735,6 +735,9 @@ impl WindowManager {
       InvokeCommand::ToggleTilingDirection => {
         toggle_tiling_direction(subject_container, state, config)
       }
+      InvokeCommand::ToggleTilingLayout => {
+        toggle_tiling_layout(subject_container, state)
+      }
       InvokeCommand::SetTilingDirection { tiling_direction } => {
         set_tiling_direction(
           subject_container,
@@ -742,6 +745,9 @@ impl WindowManager {
           config,
           tiling_direction,
         )
+      }
+      InvokeCommand::SetTilingLayout { tiling_layout } => {
+        set_tiling_layout(subject_container, state, tiling_layout)
       }
       InvokeCommand::WmCycleFocus {
         omit_floating,

@@ -5,8 +5,8 @@
 
 use bon::bon;
 use wm_common::{
-  FloatingStateConfig, GapsConfig, TilingDirection, WindowState,
-  WorkspaceConfig,
+  FloatingStateConfig, GapsConfig, TilingDirection, TilingLayout,
+  WindowState, WorkspaceConfig,
 };
 use wm_platform::{Display, NativeWindow, Rect, RectDelta};
 
@@ -17,7 +17,7 @@ use crate::{
     NonTilingWindow, SplitContainer, TilingContainer, TilingWindow,
     Workspace,
   },
-  traits::TilingSizeGetters,
+  traits::{TilingLayoutGetters, TilingSizeGetters},
 };
 
 pub const MOCK_MONITOR_WIDTH: i32 = 1680;
@@ -174,10 +174,12 @@ impl SplitContainer {
   pub fn mock(
     #[builder(default = TilingDirection::Horizontal)]
     tiling_direction: TilingDirection,
+    #[builder(default = TilingLayout::Tiles)] tiling_layout: TilingLayout,
     #[builder(default = GapsConfig::default())] gaps_config: GapsConfig,
     #[builder(default = vec![])] tiling_containers: Vec<TilingContainer>,
   ) -> Self {
     let split = Self::new(tiling_direction, gaps_config);
+    split.set_tiling_layout(tiling_layout);
 
     for child in tiling_containers {
       attach_container(&child.into(), &split.clone().into(), None)
@@ -232,6 +234,7 @@ impl Workspace {
     display_name: Option<String>,
     #[builder(default = TilingDirection::Horizontal)]
     tiling_direction: TilingDirection,
+    #[builder(default = TilingLayout::Tiles)] tiling_layout: TilingLayout,
     #[builder(default = GapsConfig::default())] gaps_config: GapsConfig,
     #[builder(default = vec![])] tiling_containers: Vec<TilingContainer>,
     #[builder(default = vec![])] non_tiling_windows: Vec<NonTilingWindow>,
@@ -243,7 +246,8 @@ impl Workspace {
       keep_alive: false,
     };
 
-    let workspace = Self::new(config, gaps_config, tiling_direction);
+    let workspace =
+      Self::new(config, gaps_config, tiling_direction, tiling_layout);
 
     for child in tiling_containers {
       attach_container(&child.into(), &workspace.clone().into(), None)

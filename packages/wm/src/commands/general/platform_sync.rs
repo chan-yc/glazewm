@@ -2,8 +2,8 @@ use anyhow::Context;
 #[cfg(target_os = "windows")]
 use wm_common::WindowEffectConfig;
 use wm_common::{
-  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, UniqueExt,
-  WindowState, WmEvent,
+  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, TilingLayout,
+  UniqueExt, WindowState, WmEvent,
 };
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
@@ -12,8 +12,10 @@ use wm_platform::{CornerStyle, OpacityValue};
 use wm_platform::{Rect, WindowZOrder};
 
 use crate::{
-  models::{Container, WindowContainer},
-  traits::{CommonGetters, PositionGetters, WindowGetters},
+  models::{Container, TilingContainer, WindowContainer},
+  traits::{
+    CommonGetters, PositionGetters, TilingLayoutGetters, WindowGetters,
+  },
   user_config::UserConfig,
   wm_state::WmState,
 };
@@ -24,6 +26,8 @@ pub fn platform_sync(
 ) -> anyhow::Result<()> {
   let focused_container =
     state.focused_container().context("No focused container.")?;
+
+  queue_accordion_redraws_on_focus(&focused_container, state);
 
   if state.pending_sync.needs_focus_update() {
     sync_focus(&focused_container, state)?;
@@ -76,6 +80,34 @@ pub fn platform_sync(
   state.pending_sync.clear();
 
   Ok(())
+}
+
+/// Queues accordion descendants whose bounds depend on focus order.
+fn queue_accordion_redraws_on_focus(
+  focused_container: &Container,
+  state: &mut WmState,
+) {
+  let mut workspaces = state.pending_sync.workspaces_to_reorder().clone();
+  if state.pending_sync.needs_focus_update() {
+    if let Some(workspace) = focused_container.workspace() {
+      workspaces.push(workspace);
+    }
+  }
+
+  let accordion_children = workspaces
+    .into_iter()
+    .unique_by(|workspace| workspace.id())
+    .flat_map(|workspace| workspace.self_and_descendants())
+    .filter_map(|container| container.as_direction_container().ok())
+    .filter(|container| {
+      container.tiling_layout() == TilingLayout::Accordion
+    })
+    .flat_map(|container| container.tiling_children().collect::<Vec<_>>())
+    .collect::<Vec<TilingContainer>>();
+
+  state
+    .pending_sync
+    .queue_containers_to_redraw(accordion_children);
 }
 
 fn sync_focus(

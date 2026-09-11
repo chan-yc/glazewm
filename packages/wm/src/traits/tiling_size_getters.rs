@@ -2,10 +2,10 @@ use std::cell::Ref;
 
 use ambassador::delegatable_trait;
 use anyhow::Context;
-use wm_common::{GapsConfig, TilingDirection};
+use wm_common::{GapsConfig, TilingDirection, TilingLayout};
 
-use super::{CommonGetters, TilingDirectionGetters};
-use crate::models::{Container, DirectionContainer, TilingContainer};
+use super::{CommonGetters, TilingDirectionGetters, TilingLayoutGetters};
+use crate::models::{DirectionContainer, TilingContainer};
 
 pub const MIN_TILING_SIZE: f32 = 0.01;
 
@@ -41,44 +41,106 @@ pub trait TilingSizeGetters: CommonGetters {
     ))
   }
 
+  /// Gets accordion padding in pixels along the given tiling direction.
+  fn accordion_padding(
+    &self,
+    direction: &TilingDirection,
+  ) -> anyhow::Result<i32> {
+    let monitor = self.monitor().context("No monitor.")?;
+    let monitor_rect = monitor.native_properties().bounds;
+    let gaps_config = self.gaps_config();
+    let scale_factor = gaps_config
+      .scale_with_dpi
+      .then_some(monitor.native_properties().scale_factor);
+    let reference_length = match direction {
+      TilingDirection::Horizontal => monitor_rect.width(),
+      TilingDirection::Vertical => monitor_rect.height(),
+    };
+
+    Ok(
+      gaps_config
+        .accordion_padding
+        .to_px(reference_length, scale_factor),
+    )
+  }
+
   /// Gets the container to resize when resizing a tiling window.
   fn container_to_resize(
     &self,
     is_width_resize: bool,
   ) -> anyhow::Result<Option<TilingContainer>> {
-    let parent = self.direction_container().context("No parent.")?;
-
-    let tiling_direction = parent.tiling_direction();
-
-    // Whether the resize is in the inverse of its tiling direction.
-    let is_inverse_resize = match tiling_direction {
-      TilingDirection::Horizontal => !is_width_resize,
-      TilingDirection::Vertical => is_width_resize,
-    };
-
-    let container_to_resize = if is_inverse_resize {
-      match parent {
-        // Prevent workspaces from being resized.
-        DirectionContainer::Split(parent) => Some(parent.into()),
-        DirectionContainer::Workspace(_) => None,
-      }
+    let resize_direction = if is_width_resize {
+      TilingDirection::Horizontal
     } else {
-      let grandparent = parent.parent().context("No grandparent.")?;
-
-      if self.tiling_siblings().count() > 0 {
-        // Window can only be resized if it has siblings.
-        Some(self.as_tiling_container()?)
-      } else {
-        // Resize grandparent in layouts like H[1 V[2 H[3]]], where
-        // container 3 is resized horizontally.
-        match grandparent {
-          Container::Split(grandparent) => Some(grandparent.into()),
-          _ => None,
-        }
-      }
+      TilingDirection::Vertical
     };
+    let mut child = self.as_tiling_container()?;
+    let mut parent = self.direction_container().context("No parent.")?;
 
-    Ok(container_to_resize)
+    loop {
+      if parent.tiling_layout() == TilingLayout::Tiles
+        && parent.tiling_direction() == resize_direction
+        && child.tiling_siblings().next().is_some()
+      {
+        return Ok(Some(child));
+      }
+
+      child = match parent {
+        DirectionContainer::Split(parent) => parent.into(),
+        DirectionContainer::Workspace(_) => return Ok(None),
+      };
+      parent = child
+        .parent()
+        .and_then(|parent| parent.as_direction_container().ok())
+        .context("No parent.")?;
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{
+    models::{SplitContainer, TilingWindow, Workspace},
+    traits::CommonGetters,
+  };
+
+  /// Checks that resizing skips an accordion and targets its tiled slot.
+  #[test]
+  fn accordion_resize_uses_tiled_ancestor() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let accordion = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let sibling = TilingWindow::mock().call();
+    let _workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![accordion.clone().into(), sibling.into()])
+      .call();
+
+    let resize_target = window.container_to_resize(true)?;
+    assert_eq!(
+      resize_target.map(|target| target.id()),
+      Some(accordion.id())
+    );
+
+    Ok(())
+  }
+
+  /// Checks that an accordion without a tiled ancestor cannot be resized.
+  #[test]
+  fn accordion_resize_without_tiled_ancestor() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let _workspace = Workspace::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+
+    assert!(window.container_to_resize(true)?.is_none());
+
+    Ok(())
   }
 }
 
