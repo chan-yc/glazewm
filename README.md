@@ -59,6 +59,64 @@ scoop bucket add extras
 scoop install extras/glazewm
 ```
 
+## Accordion Stacks
+
+Accordion layouts overlap tiled windows, exposing the edges of neighboring
+windows. Horizontal accordions use left/right navigation; vertical accordions
+use up/down navigation. Focus and move use the existing directional commands.
+
+```powershell
+glazewm command layout accordion
+glazewm command layout h_accordion
+glazewm command layout v_accordion
+glazewm command layout tiles accordion
+glazewm command layout --root tiles accordion
+```
+
+`layout` changes the focused tiling window's parent container in place. Use
+`--root` to change the workspace instead, or `command --id <container-id>` to
+target a specific window, split, or workspace. Floating windows are rejected
+unless `--root` is supplied. Empty workspaces can also be targeted.
+
+Descriptions are `tiles`, `accordion`, `horizontal`, `vertical`, `h_tiles`,
+`v_tiles`, `h_accordion`, and `v_accordion`. With multiple descriptions, the
+first description that does not match the current layout is applied. An
+orientation-only description preserves the layout, and a layout-only
+description preserves orientation. Existing `set-tiling-layout` and
+`toggle-tiling-layout` commands are also available.
+
+```yaml
+general:
+  default_tiling_layout: 'tiles'
+gaps:
+  accordion_padding: '30px'
+keybindings:
+  - commands: ['layout tiles accordion']
+    bindings: ['alt+a']
+  - commands: ['layout horizontal vertical']
+    bindings: ['alt+shift+a']
+```
+
+The default applies when a workspace is activated; config reload does not
+replace the layout of an existing workspace. Padding follows `scale_with_dpi`
+and accepts the same length units as other gaps. Accordion children do not
+use `inner_gap`. Their stored tile proportions are preserved when switching
+layouts. Resizing skips accordion parents and selects the nearest tiled
+ancestor with the requested orientation; without one, resizing is a no-op.
+
+Nested stacks use the existing split tree. `toggle-tiling-direction` retains
+its existing split-creation behavior; use `layout horizontal` or `layout
+vertical` to change an existing stack's orientation without creating a split.
+Workspace and split IPC DTOs expose `tilingLayout`, and layout changes emit
+`tiling_layout_changed` events.
+
+For a development instance, run `resources/scripts/test-accordion.ps1
+-WorkspaceId <id>` against a workspace containing exactly two direct tiled
+windows. This checks IPC geometry, cycling, and root targeting, then restores
+the original layout. Supply `-Padding` for the effective pixel padding if it
+differs from 30. Native overlap, focus, and mixed-DPI behavior should also be
+checked on the desktop.
+
 ## Contributing
 
 Help fix something that annoys you, or add a feature you've been wanting for a long time! Contributions are very welcome.
