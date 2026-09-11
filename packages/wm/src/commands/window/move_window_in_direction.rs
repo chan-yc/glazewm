@@ -1,5 +1,5 @@
 use anyhow::Context;
-use wm_common::{TilingDirection, WindowState};
+use wm_common::{TilingDirection, TilingLayout, WindowState};
 use wm_platform::{Direction, Rect};
 
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
     TilingContainer, TilingWindow, WindowContainer,
   },
   traits::{
-    CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
+    CommonGetters, PositionGetters, TilingDirectionGetters,
+    TilingLayoutGetters, WindowGetters,
   },
   user_config::UserConfig,
   wm_state::WmState,
@@ -21,6 +22,45 @@ use crate::{
 
 /// The distance in pixels to snap the window to the monitor's edge.
 const SNAP_DISTANCE: i32 = 15;
+
+#[cfg(test)]
+mod accordion_tests {
+  use super::*;
+  use crate::{
+    models::{Monitor, Workspace},
+    test_utils::mock_wm_state,
+  };
+
+  /// Checks that an accordion swap preserves MRU and redraws every
+  /// sibling.
+  #[test]
+  fn accordion_swap_redraws_all_children() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let windows = (0..4)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+    let workspace = Workspace::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    set_focused_descendant(&windows[1].clone().into(), None);
+    let focus_order = workspace.borrow_child_focus_order().clone();
+
+    move_to_sibling_container(
+      windows[1].clone(),
+      windows[2].clone().into(),
+      &Direction::Right,
+      &mut state,
+    )?;
+
+    assert_eq!(workspace.children()[2].id(), windows[1].id());
+    assert_eq!(*workspace.borrow_child_focus_order(), focus_order);
+    assert_eq!(state.pending_sync.containers_to_redraw().len(), 4);
+    Ok(())
+  }
+}
 
 pub fn move_window_in_direction(
   window: WindowContainer,
@@ -164,6 +204,13 @@ fn move_to_sibling_container(
         .pending_sync
         .queue_container_to_redraw(sibling_window)
         .queue_container_to_redraw(window_to_move);
+      if parent.as_direction_container()?.tiling_layout()
+        == TilingLayout::Accordion
+      {
+        state
+          .pending_sync
+          .queue_containers_to_redraw(parent.tiling_children());
+      }
     }
     TilingContainer::Split(sibling_split) => {
       let sibling_descendant =
@@ -299,6 +346,7 @@ fn invert_workspace_tiling_direction(
       workspace.tiling_direction(),
       config.value.gaps.clone(),
     );
+    split_container.set_tiling_layout(workspace.tiling_layout());
 
     wrap_in_split_container(
       &split_container,
@@ -309,6 +357,7 @@ fn invert_workspace_tiling_direction(
 
   // Invert the tiling direction of the workspace.
   workspace.set_tiling_direction(workspace.tiling_direction().inverse());
+  workspace.set_tiling_layout(TilingLayout::Tiles);
 
   let target_index = match direction {
     Direction::Left | Direction::Up => 0,

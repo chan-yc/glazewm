@@ -9,6 +9,50 @@ use crate::{
   wm_state::WmState,
 };
 
+#[cfg(test)]
+mod tests {
+  use wm_common::TilingLayout;
+
+  use super::*;
+  use crate::models::{TilingWindow, Workspace};
+
+  /// Checks sibling navigation along both accordion orientations.
+  #[test]
+  fn accordion_focus_follows_orientation() -> anyhow::Result<()> {
+    for (orientation, forward, backward) in [
+      (
+        TilingDirection::Horizontal,
+        Direction::Right,
+        Direction::Left,
+      ),
+      (TilingDirection::Vertical, Direction::Down, Direction::Up),
+    ] {
+      let first = TilingWindow::mock().call();
+      let second = TilingWindow::mock().call();
+      let _workspace = Workspace::mock()
+        .tiling_direction(orientation)
+        .tiling_layout(TilingLayout::Accordion)
+        .tiling_containers(vec![
+          first.clone().into(),
+          second.clone().into(),
+        ])
+        .call();
+      assert_eq!(
+        tiling_focus_target(&first.clone().into(), &forward)?
+          .map(|target| target.id()),
+        Some(second.id())
+      );
+      assert_eq!(
+        tiling_focus_target(&second.clone().into(), &backward)?
+          .map(|target| target.id()),
+        Some(first.id())
+      );
+      assert!(tiling_focus_target(&second.into(), &forward)?.is_none());
+    }
+    Ok(())
+  }
+}
+
 pub fn focus_in_direction(
   origin_container: &Container,
   direction: &Direction,

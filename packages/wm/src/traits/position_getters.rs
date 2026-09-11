@@ -109,6 +109,40 @@ mod tests {
     assert!(rect.width() > 0);
     assert!(rect.x() + rect.width() <= 10);
   }
+
+  /// Checks MRU geometry through real container getters and tile
+  /// restoration.
+  #[test]
+  fn accordion_mru_geometry_and_tile_restoration() -> anyhow::Result<()> {
+    use wm_common::TilingLayout;
+
+    use crate::{
+      commands::container::set_focused_descendant,
+      models::{Monitor, TilingWindow, Workspace},
+      traits::TilingLayoutGetters,
+    };
+    let windows = (0..5)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+    let workspace = Workspace::mock()
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    let before = windows[1].to_rect()?;
+    workspace.set_tiling_layout(TilingLayout::Accordion);
+    let bounds = workspace.to_rect()?;
+    set_focused_descendant(&windows[2].clone().into(), None);
+    assert_eq!(windows[1].to_rect()?.x(), bounds.x());
+    assert_eq!(windows[3].to_rect()?.x(), bounds.x() + 60);
+    set_focused_descendant(&windows[3].clone().into(), None);
+    assert_eq!(windows[1].to_rect()?.x(), bounds.x() + 30);
+    assert_eq!(windows[2].to_rect()?.x(), bounds.x());
+    workspace.set_tiling_layout(TilingLayout::Tiles);
+    let after = windows[1].to_rect()?;
+    assert_eq!((after.x(), after.width()), (before.x(), before.width()));
+    Ok(())
+  }
 }
 
 /// Implements the `PositionGetters` trait for tiling containers that can

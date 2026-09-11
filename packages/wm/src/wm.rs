@@ -17,8 +17,9 @@ use wm_platform::{
 use crate::{
   commands::{
     container::{
-      focus_container_by_id, focus_in_direction, set_tiling_direction,
-      set_tiling_layout, toggle_tiling_direction, toggle_tiling_layout,
+      apply_layout, focus_container_by_id, focus_in_direction,
+      set_tiling_direction, set_tiling_layout, toggle_tiling_direction,
+      toggle_tiling_layout,
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
@@ -737,6 +738,9 @@ impl WindowManager {
       }
       InvokeCommand::ToggleTilingLayout => {
         toggle_tiling_layout(subject_container, state)
+      }
+      InvokeCommand::Layout { root, layouts } => {
+        apply_layout(subject_container, state, *root, layouts)
       }
       InvokeCommand::SetTilingDirection { tiling_direction } => {
         set_tiling_direction(

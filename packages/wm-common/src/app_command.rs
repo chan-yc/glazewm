@@ -6,7 +6,7 @@ use tracing::Level;
 use uuid::Uuid;
 use wm_platform::{Delta, Direction, LengthValue, OpacityValue};
 
-use crate::{TilingDirection, TilingLayout};
+use crate::{LayoutDescription, TilingDirection, TilingLayout};
 
 const VERSION: &str = env!("VERSION_NUMBER");
 
@@ -233,6 +233,12 @@ pub enum InvokeCommand {
   ToggleTiling,
   ToggleTilingDirection,
   ToggleTilingLayout,
+  Layout {
+    #[clap(long)]
+    root: bool,
+    #[clap(required = true, num_args = 1.., value_enum)]
+    layouts: Vec<LayoutDescription>,
+  },
   SetTilingDirection {
     #[clap(required = true)]
     tiling_direction: TilingDirection,

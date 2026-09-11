@@ -99,7 +99,8 @@ mod tests {
 
   /// Checks that flattening does not invert a matching orientation.
   #[test]
-  fn accordion_flatten_preserves_matching_direction() -> anyhow::Result<()> {
+  fn accordion_flatten_preserves_matching_direction() -> anyhow::Result<()>
+  {
     let split = SplitContainer::mock()
       .tiling_layout(TilingLayout::Accordion)
       .tiling_containers(vec![TilingWindow::mock().call().into()])
