@@ -368,40 +368,6 @@ pub struct InvokeFocusCommand {
   pub recent_workspace: bool,
 }
 
-#[cfg(test)]
-mod focus_tests {
-  use super::*;
-
-  /// Keeps legacy targets exclusive while allowing directional modifiers.
-  #[test]
-  fn focus_options_preserve_legacy_parsing() {
-    for arguments in [
-      vec!["--direction", "left"],
-      vec!["--workspace", "Z"],
-      vec!["--next-workspace"],
-      vec!["--direction", "right", "--wrap-around-workspace"],
-    ] {
-      let parsed = AppCommand::try_parse_from(
-        ["glazewm", "command", "focus"].into_iter().chain(arguments),
-      );
-      assert!(parsed.is_ok(), "{parsed:?}");
-    }
-    for arguments in [
-      vec!["--wrap-around-workspace"],
-      vec!["--workspace", "Z", "--wrap-around-workspace"],
-      vec!["--direction", "left", "--workspace", "Z"],
-      vec![],
-    ] {
-      let parsed = AppCommand::try_parse_from(
-        ["glazewm", "command", "focus"]
-          .into_iter()
-          .chain(arguments.iter().copied()),
-      );
-      assert!(parsed.is_err(), "Accepted {arguments:?}: {parsed:?}");
-    }
-  }
-}
-
 #[derive(Args, Clone, Debug, PartialEq, Serialize)]
 #[group(required = true, multiple = false)]
 #[allow(clippy::struct_excessive_bools)]
@@ -487,4 +453,38 @@ pub struct InvokeUpdateWorkspaceConfig {
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
+}
+
+#[cfg(test)]
+mod focus_tests {
+  use super::*;
+
+  /// Keeps legacy targets exclusive while allowing directional modifiers.
+  #[test]
+  fn focus_options_preserve_legacy_parsing() {
+    for arguments in [
+      vec!["--direction", "left"],
+      vec!["--workspace", "Z"],
+      vec!["--next-workspace"],
+      vec!["--direction", "right", "--wrap-around-workspace"],
+    ] {
+      let parsed = AppCommand::try_parse_from(
+        ["glazewm", "command", "focus"].into_iter().chain(arguments),
+      );
+      assert!(parsed.is_ok(), "{parsed:?}");
+    }
+    for arguments in [
+      vec!["--wrap-around-workspace"],
+      vec!["--workspace", "Z", "--wrap-around-workspace"],
+      vec!["--direction", "left", "--workspace", "Z"],
+      vec![],
+    ] {
+      let parsed = AppCommand::try_parse_from(
+        ["glazewm", "command", "focus"]
+          .into_iter()
+          .chain(arguments.iter().copied()),
+      );
+      assert!(parsed.is_err(), "Accepted {arguments:?}: {parsed:?}");
+    }
+  }
 }

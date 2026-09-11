@@ -9,167 +9,6 @@ use crate::{
   wm_state::WmState,
 };
 
-#[cfg(test)]
-mod tests {
-  use wm_common::TilingLayout;
-
-  use super::*;
-  use crate::{
-    commands::container::attach_container,
-    models::{Monitor, SplitContainer, TilingWindow, Workspace},
-    test_utils::mock_wm_state,
-  };
-
-  /// Wraps both edges on each axis without leaving the current workspace.
-  #[test]
-  fn workspace_wrap_handles_tiles_and_stacks() -> anyhow::Result<()> {
-    for layout in [TilingLayout::Tiles, TilingLayout::Accordion] {
-      for (forward, backward) in [
-        (Direction::Right, Direction::Left),
-        (Direction::Down, Direction::Up),
-      ] {
-        let (_event_loop, mut state) = mock_wm_state()?;
-        let first = TilingWindow::mock().call();
-        let last = TilingWindow::mock().call();
-        let split = SplitContainer::mock()
-          .tiling_layout(layout.clone())
-          .tiling_direction(TilingDirection::from_direction(&forward))
-          .tiling_containers(vec![
-            first.clone().into(),
-            last.clone().into(),
-          ])
-          .call();
-        let workspace = Workspace::mock()
-          .tiling_direction(
-            TilingDirection::from_direction(&forward).inverse(),
-          )
-          .tiling_containers(vec![split.into()])
-          .call();
-        let monitor = Monitor::mock().workspaces(vec![workspace]).call();
-        attach_container(
-          &monitor.into(),
-          &state.root_container.clone().into(),
-          None,
-        )?;
-        set_focused_descendant(&last.clone().into(), None);
-        focus_in_direction(
-          &last.clone().into(),
-          &forward,
-          false,
-          &mut state,
-        )?;
-        assert!(last.has_focus(None));
-        focus_in_direction(
-          &last.clone().into(),
-          &forward,
-          true,
-          &mut state,
-        )?;
-        assert!(first.has_focus(None));
-        focus_in_direction(
-          &first.clone().into(),
-          &backward,
-          true,
-          &mut state,
-        )?;
-        assert!(last.has_focus(None));
-        focus_in_direction(&first.into(), &forward, true, &mut state)?;
-        assert!(last.has_focus(None));
-      }
-    }
-    Ok(())
-  }
-
-  /// Keeps legacy monitor crossing and bounds single-window wrapping.
-  #[test]
-  fn workspace_wrap_preserves_monitor_behavior() -> anyhow::Result<()> {
-    let (_event_loop, mut state) = mock_wm_state()?;
-    let first = TilingWindow::mock().call();
-    let second = TilingWindow::mock().call();
-    for (index, window) in
-      [first.clone(), second.clone()].into_iter().enumerate()
-    {
-      let workspace = Workspace::mock()
-        .tiling_containers(vec![window.into()])
-        .call();
-      let monitor = Monitor::mock()
-        .bounds(wm_platform::Rect::from_xy(
-          index as i32 * 1680,
-          0,
-          1680,
-          1050,
-        ))
-        .workspaces(vec![workspace])
-        .call();
-      attach_container(
-        &monitor.into(),
-        &state.root_container.clone().into(),
-        None,
-      )?;
-    }
-    set_focused_descendant(&first.clone().into(), None);
-    focus_in_direction(
-      &first.clone().into(),
-      &Direction::Right,
-      true,
-      &mut state,
-    )?;
-    assert!(first.has_focus(None));
-    focus_in_direction(
-      &first.into(),
-      &Direction::Right,
-      false,
-      &mut state,
-    )?;
-    assert!(second.has_focus(None));
-    let empty = Workspace::mock().call();
-    focus_in_direction(
-      &empty.into(),
-      &Direction::Right,
-      true,
-      &mut state,
-    )?;
-    assert!(second.has_focus(None));
-    Ok(())
-  }
-
-  /// Checks sibling navigation along both accordion orientations.
-  #[test]
-  fn accordion_focus_follows_orientation() -> anyhow::Result<()> {
-    for (orientation, forward, backward) in [
-      (
-        TilingDirection::Horizontal,
-        Direction::Right,
-        Direction::Left,
-      ),
-      (TilingDirection::Vertical, Direction::Down, Direction::Up),
-    ] {
-      let first = TilingWindow::mock().call();
-      let second = TilingWindow::mock().call();
-      let _workspace = Workspace::mock()
-        .tiling_direction(orientation)
-        .tiling_layout(TilingLayout::Accordion)
-        .tiling_containers(vec![
-          first.clone().into(),
-          second.clone().into(),
-        ])
-        .call();
-      assert_eq!(
-        tiling_focus_target(&first.clone().into(), &forward)?
-          .map(|target| target.id()),
-        Some(second.id())
-      );
-      assert_eq!(
-        tiling_focus_target(&second.clone().into(), &backward)?
-          .map(|target| target.id()),
-        Some(first.id())
-      );
-      assert!(tiling_focus_target(&second.into(), &forward)?.is_none());
-    }
-    Ok(())
-  }
-}
-
 /// Focuses directionally, optionally wrapping tiled focus within its
 /// workspace.
 pub fn focus_in_direction(
@@ -361,4 +200,165 @@ fn workspace_focus_target(
     .or(target_workspace.map(Into::into));
 
   Ok(focus_target)
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::TilingLayout;
+
+  use super::*;
+  use crate::{
+    commands::container::attach_container,
+    models::{Monitor, SplitContainer, TilingWindow, Workspace},
+    test_utils::mock_wm_state,
+  };
+
+  /// Wraps both edges on each axis without leaving the current workspace.
+  #[test]
+  fn workspace_wrap_handles_tiles_and_stacks() -> anyhow::Result<()> {
+    for layout in [TilingLayout::Tiles, TilingLayout::Accordion] {
+      for (forward, backward) in [
+        (Direction::Right, Direction::Left),
+        (Direction::Down, Direction::Up),
+      ] {
+        let (_event_loop, mut state) = mock_wm_state()?;
+        let first = TilingWindow::mock().call();
+        let last = TilingWindow::mock().call();
+        let split = SplitContainer::mock()
+          .tiling_layout(layout.clone())
+          .tiling_direction(TilingDirection::from_direction(&forward))
+          .tiling_containers(vec![
+            first.clone().into(),
+            last.clone().into(),
+          ])
+          .call();
+        let workspace = Workspace::mock()
+          .tiling_direction(
+            TilingDirection::from_direction(&forward).inverse(),
+          )
+          .tiling_containers(vec![split.into()])
+          .call();
+        let monitor = Monitor::mock().workspaces(vec![workspace]).call();
+        attach_container(
+          &monitor.into(),
+          &state.root_container.clone().into(),
+          None,
+        )?;
+        set_focused_descendant(&last.clone().into(), None);
+        focus_in_direction(
+          &last.clone().into(),
+          &forward,
+          false,
+          &mut state,
+        )?;
+        assert!(last.has_focus(None));
+        focus_in_direction(
+          &last.clone().into(),
+          &forward,
+          true,
+          &mut state,
+        )?;
+        assert!(first.has_focus(None));
+        focus_in_direction(
+          &first.clone().into(),
+          &backward,
+          true,
+          &mut state,
+        )?;
+        assert!(last.has_focus(None));
+        focus_in_direction(&first.into(), &forward, true, &mut state)?;
+        assert!(last.has_focus(None));
+      }
+    }
+    Ok(())
+  }
+
+  /// Keeps legacy monitor crossing and bounds single-window wrapping.
+  #[test]
+  fn workspace_wrap_preserves_monitor_behavior() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let first = TilingWindow::mock().call();
+    let second = TilingWindow::mock().call();
+    for (index, window) in
+      [first.clone(), second.clone()].into_iter().enumerate()
+    {
+      let workspace = Workspace::mock()
+        .tiling_containers(vec![window.into()])
+        .call();
+      let monitor = Monitor::mock()
+        .bounds(wm_platform::Rect::from_xy(
+          i32::try_from(index)? * 1680,
+          0,
+          1680,
+          1050,
+        ))
+        .workspaces(vec![workspace])
+        .call();
+      attach_container(
+        &monitor.into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    set_focused_descendant(&first.clone().into(), None);
+    focus_in_direction(
+      &first.clone().into(),
+      &Direction::Right,
+      true,
+      &mut state,
+    )?;
+    assert!(first.has_focus(None));
+    focus_in_direction(
+      &first.into(),
+      &Direction::Right,
+      false,
+      &mut state,
+    )?;
+    assert!(second.has_focus(None));
+    let empty = Workspace::mock().call();
+    focus_in_direction(
+      &empty.into(),
+      &Direction::Right,
+      true,
+      &mut state,
+    )?;
+    assert!(second.has_focus(None));
+    Ok(())
+  }
+
+  /// Checks sibling navigation along both accordion orientations.
+  #[test]
+  fn accordion_focus_follows_orientation() -> anyhow::Result<()> {
+    for (orientation, forward, backward) in [
+      (
+        TilingDirection::Horizontal,
+        Direction::Right,
+        Direction::Left,
+      ),
+      (TilingDirection::Vertical, Direction::Down, Direction::Up),
+    ] {
+      let first = TilingWindow::mock().call();
+      let second = TilingWindow::mock().call();
+      let _workspace = Workspace::mock()
+        .tiling_direction(orientation)
+        .tiling_layout(TilingLayout::Accordion)
+        .tiling_containers(vec![
+          first.clone().into(),
+          second.clone().into(),
+        ])
+        .call();
+      assert_eq!(
+        tiling_focus_target(&first.clone().into(), &forward)?
+          .map(|target| target.id()),
+        Some(second.id())
+      );
+      assert_eq!(
+        tiling_focus_target(&second.clone().into(), &backward)?
+          .map(|target| target.id()),
+        Some(first.id())
+      );
+      assert!(tiling_focus_target(&second.into(), &forward)?.is_none());
+    }
+    Ok(())
+  }
 }

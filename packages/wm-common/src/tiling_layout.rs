@@ -46,6 +46,7 @@ pub enum LayoutDescription {
 
 impl LayoutDescription {
   /// Resolves a description, preserving unspecified layout properties.
+  #[must_use]
   pub fn resolve(
     &self,
     layout: &TilingLayout,

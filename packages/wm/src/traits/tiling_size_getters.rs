@@ -75,7 +75,10 @@ pub trait TilingSizeGetters: CommonGetters {
       TilingDirection::Vertical
     };
     let mut child = self.as_tiling_container()?;
-    let mut parent = self.direction_container().context("No parent.")?;
+    let mut parent = self
+      .parent()
+      .and_then(|parent| parent.as_direction_container().ok())
+      .context("No parent.")?;
 
     loop {
       if parent.tiling_layout() == TilingLayout::Tiles
@@ -95,6 +98,33 @@ pub trait TilingSizeGetters: CommonGetters {
         .context("No parent.")?;
     }
   }
+}
+
+/// Implements the `TilingSizeGetters` trait for a given struct.
+///
+/// Expects that the struct has a wrapping `RefCell` containing a struct
+/// with a `tiling_size` field.
+#[macro_export]
+macro_rules! impl_tiling_size_getters {
+  ($struct_name:ident) => {
+    impl TilingSizeGetters for $struct_name {
+      fn tiling_size(&self) -> f32 {
+        self.0.borrow().tiling_size
+      }
+
+      fn set_tiling_size(&self, tiling_size: f32) {
+        self.0.borrow_mut().tiling_size = tiling_size;
+      }
+
+      fn gaps_config(&self) -> Ref<'_, GapsConfig> {
+        Ref::map(self.0.borrow(), |inner| &inner.gaps_config)
+      }
+
+      fn set_gaps_config(&self, gaps_config: GapsConfig) {
+        self.0.borrow_mut().gaps_config = gaps_config;
+      }
+    }
+  };
 }
 
 #[cfg(test)]
@@ -129,6 +159,26 @@ mod tests {
     Ok(())
   }
 
+  /// Checks that direct split resizing uses its parent's orientation.
+  #[test]
+  fn split_resize_uses_parent_direction() -> anyhow::Result<()> {
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .call();
+    let sibling = TilingWindow::mock().call();
+    let _workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![split.clone().into(), sibling.into()])
+      .call();
+
+    assert_eq!(
+      split.container_to_resize(true)?.map(|target| target.id()),
+      Some(split.id())
+    );
+    assert!(split.container_to_resize(false)?.is_none());
+    Ok(())
+  }
+
   /// Checks that an accordion without a tiled ancestor cannot be resized.
   #[test]
   fn accordion_resize_without_tiled_ancestor() -> anyhow::Result<()> {
@@ -142,31 +192,4 @@ mod tests {
 
     Ok(())
   }
-}
-
-/// Implements the `TilingSizeGetters` trait for a given struct.
-///
-/// Expects that the struct has a wrapping `RefCell` containing a struct
-/// with a `tiling_size` field.
-#[macro_export]
-macro_rules! impl_tiling_size_getters {
-  ($struct_name:ident) => {
-    impl TilingSizeGetters for $struct_name {
-      fn tiling_size(&self) -> f32 {
-        self.0.borrow().tiling_size
-      }
-
-      fn set_tiling_size(&self, tiling_size: f32) {
-        self.0.borrow_mut().tiling_size = tiling_size;
-      }
-
-      fn gaps_config(&self) -> Ref<'_, GapsConfig> {
-        Ref::map(self.0.borrow(), |inner| &inner.gaps_config)
-      }
-
-      fn set_gaps_config(&self, gaps_config: GapsConfig) {
-        self.0.borrow_mut().gaps_config = gaps_config;
-      }
-    }
-  };
 }

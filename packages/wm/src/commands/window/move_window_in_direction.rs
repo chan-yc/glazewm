@@ -23,45 +23,6 @@ use crate::{
 /// The distance in pixels to snap the window to the monitor's edge.
 const SNAP_DISTANCE: i32 = 15;
 
-#[cfg(test)]
-mod accordion_tests {
-  use super::*;
-  use crate::{
-    models::{Monitor, Workspace},
-    test_utils::mock_wm_state,
-  };
-
-  /// Checks that an accordion swap preserves MRU and redraws every
-  /// sibling.
-  #[test]
-  fn accordion_swap_redraws_all_children() -> anyhow::Result<()> {
-    let (_event_loop, mut state) = mock_wm_state()?;
-    let windows = (0..4)
-      .map(|_| TilingWindow::mock().call())
-      .collect::<Vec<_>>();
-    let workspace = Workspace::mock()
-      .tiling_layout(TilingLayout::Accordion)
-      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
-      .call();
-    let _monitor =
-      Monitor::mock().workspaces(vec![workspace.clone()]).call();
-    set_focused_descendant(&windows[1].clone().into(), None);
-    let focus_order = workspace.borrow_child_focus_order().clone();
-
-    move_to_sibling_container(
-      windows[1].clone(),
-      windows[2].clone().into(),
-      &Direction::Right,
-      &mut state,
-    )?;
-
-    assert_eq!(workspace.children()[2].id(), windows[1].id());
-    assert_eq!(*workspace.borrow_child_focus_order(), focus_order);
-    assert_eq!(state.pending_sync.containers_to_redraw().len(), 4);
-    Ok(())
-  }
-}
-
 pub fn move_window_in_direction(
   window: WindowContainer,
   direction: &Direction,
@@ -572,4 +533,43 @@ fn snap_to_monitor_edge(
   };
 
   window_pos.translate_to_coordinates(x, y)
+}
+
+#[cfg(test)]
+mod accordion_tests {
+  use super::*;
+  use crate::{
+    models::{Monitor, Workspace},
+    test_utils::mock_wm_state,
+  };
+
+  /// Checks that an accordion swap preserves MRU and redraws every
+  /// sibling.
+  #[test]
+  fn accordion_swap_redraws_all_children() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let windows = (0..4)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+    let workspace = Workspace::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    set_focused_descendant(&windows[1].clone().into(), None);
+    let focus_order = workspace.borrow_child_focus_order().clone();
+
+    move_to_sibling_container(
+      windows[1].clone(),
+      windows[2].clone().into(),
+      &Direction::Right,
+      &mut state,
+    )?;
+
+    assert_eq!(workspace.children()[2].id(), windows[1].id());
+    assert_eq!(*workspace.borrow_child_focus_order(), focus_order);
+    assert_eq!(state.pending_sync.containers_to_redraw().len(), 4);
+    Ok(())
+  }
 }
