@@ -233,6 +233,10 @@ pub enum InvokeCommand {
   ToggleTiling,
   ToggleTilingDirection,
   ToggleTilingLayout,
+  JoinWith {
+    #[clap(required = true)]
+    direction: Direction,
+  },
   Layout {
     #[clap(long)]
     root: bool,

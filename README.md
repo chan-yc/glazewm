@@ -110,6 +110,24 @@ vertical` to change an existing stack's orientation without creating a split.
 Workspace and split IPC DTOs expose `tilingLayout`, and layout changes emit
 `tiling_layout_changed` events.
 
+Use `join-with left|down|up|right` to group the focused tiled window with
+its nearest directional neighbor, searching through ancestor containers
+without crossing workspace boundaries. The neighbor may itself be a split;
+its contents and layout are preserved. Joining creates a new tiled group
+perpendicular to its parent and keeps focus unchanged. Floating windows
+are skipped, and a missing neighbor returns an error without changing the tree.
+
+For two stacked windows and one separate window, focus one of the pair:
+
+```powershell
+glazewm command join-with right
+glazewm command layout accordion
+```
+
+These commands can also be combined in a keybinding, for example
+`commands: ['join-with right', 'layout accordion']`. To move a window out
+of the group, use the existing directional move commands.
+
 For a development instance, run `resources/scripts/test-accordion.ps1
 -WorkspaceId <id>` against a workspace containing exactly two direct tiled
 windows. This checks IPC geometry, cycling, and root targeting, then restores
