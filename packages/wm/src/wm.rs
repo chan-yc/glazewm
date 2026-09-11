@@ -266,7 +266,12 @@ impl WindowManager {
       }
       InvokeCommand::Focus(args) => {
         if let Some(direction) = &args.direction {
-          focus_in_direction(&subject_container, direction, state)?;
+          focus_in_direction(
+            &subject_container,
+            direction,
+            args.wrap_around_workspace,
+            state,
+          )?;
         }
 
         if let Some(direction) = &args.workspace_in_direction {

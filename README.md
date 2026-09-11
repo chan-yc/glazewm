@@ -61,6 +61,19 @@ scoop install extras/glazewm
 
 ## Accordion Stacks
 
+Directional focus can wrap within the current workspace:
+
+```shell
+glazewm command focus --direction down --wrap-around-workspace
+```
+
+This opt-in flag selects the opposite tiled edge when no neighbor exists,
+including in nested accordion groups, instead of crossing to another monitor.
+Without the flag, existing focus behavior is unchanged. The flag requires
+`--direction` and cannot be combined with other focus targets. Floating-window
+navigation is unchanged; tiled navigation skips floating windows. An empty
+workspace stays focused, and a lone tiled window wraps to itself.
+
 Accordion layouts overlap tiled windows, exposing the edges of neighboring
 windows. Horizontal accordions use left/right navigation; vertical accordions
 use up/down navigation. Focus and move use the existing directional commands.

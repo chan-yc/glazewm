@@ -14,7 +14,124 @@ mod tests {
   use wm_common::TilingLayout;
 
   use super::*;
-  use crate::models::{TilingWindow, Workspace};
+  use crate::{
+    commands::container::attach_container,
+    models::{Monitor, SplitContainer, TilingWindow, Workspace},
+    test_utils::mock_wm_state,
+  };
+
+  /// Wraps both edges on each axis without leaving the current workspace.
+  #[test]
+  fn workspace_wrap_handles_tiles_and_stacks() -> anyhow::Result<()> {
+    for layout in [TilingLayout::Tiles, TilingLayout::Accordion] {
+      for (forward, backward) in [
+        (Direction::Right, Direction::Left),
+        (Direction::Down, Direction::Up),
+      ] {
+        let (_event_loop, mut state) = mock_wm_state()?;
+        let first = TilingWindow::mock().call();
+        let last = TilingWindow::mock().call();
+        let split = SplitContainer::mock()
+          .tiling_layout(layout.clone())
+          .tiling_direction(TilingDirection::from_direction(&forward))
+          .tiling_containers(vec![
+            first.clone().into(),
+            last.clone().into(),
+          ])
+          .call();
+        let workspace = Workspace::mock()
+          .tiling_direction(
+            TilingDirection::from_direction(&forward).inverse(),
+          )
+          .tiling_containers(vec![split.into()])
+          .call();
+        let monitor = Monitor::mock().workspaces(vec![workspace]).call();
+        attach_container(
+          &monitor.into(),
+          &state.root_container.clone().into(),
+          None,
+        )?;
+        set_focused_descendant(&last.clone().into(), None);
+        focus_in_direction(
+          &last.clone().into(),
+          &forward,
+          false,
+          &mut state,
+        )?;
+        assert!(last.has_focus(None));
+        focus_in_direction(
+          &last.clone().into(),
+          &forward,
+          true,
+          &mut state,
+        )?;
+        assert!(first.has_focus(None));
+        focus_in_direction(
+          &first.clone().into(),
+          &backward,
+          true,
+          &mut state,
+        )?;
+        assert!(last.has_focus(None));
+        focus_in_direction(&first.into(), &forward, true, &mut state)?;
+        assert!(last.has_focus(None));
+      }
+    }
+    Ok(())
+  }
+
+  /// Keeps legacy monitor crossing and bounds single-window wrapping.
+  #[test]
+  fn workspace_wrap_preserves_monitor_behavior() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let first = TilingWindow::mock().call();
+    let second = TilingWindow::mock().call();
+    for (index, window) in
+      [first.clone(), second.clone()].into_iter().enumerate()
+    {
+      let workspace = Workspace::mock()
+        .tiling_containers(vec![window.into()])
+        .call();
+      let monitor = Monitor::mock()
+        .bounds(wm_platform::Rect::from_xy(
+          index as i32 * 1680,
+          0,
+          1680,
+          1050,
+        ))
+        .workspaces(vec![workspace])
+        .call();
+      attach_container(
+        &monitor.into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    set_focused_descendant(&first.clone().into(), None);
+    focus_in_direction(
+      &first.clone().into(),
+      &Direction::Right,
+      true,
+      &mut state,
+    )?;
+    assert!(first.has_focus(None));
+    focus_in_direction(
+      &first.into(),
+      &Direction::Right,
+      false,
+      &mut state,
+    )?;
+    assert!(second.has_focus(None));
+    let empty = Workspace::mock().call();
+    focus_in_direction(
+      &empty.into(),
+      &Direction::Right,
+      true,
+      &mut state,
+    )?;
+    assert!(second.has_focus(None));
+    Ok(())
+  }
 
   /// Checks sibling navigation along both accordion orientations.
   #[test]
@@ -53,9 +170,12 @@ mod tests {
   }
 }
 
+/// Focuses directionally, optionally wrapping tiled focus within its
+/// workspace.
 pub fn focus_in_direction(
   origin_container: &Container,
   direction: &Direction,
+  wrap_around_workspace: bool,
   state: &mut WmState,
 ) -> anyhow::Result<()> {
   let focus_target = match origin_container {
@@ -63,7 +183,13 @@ pub fn focus_in_direction(
       // If a suitable focus target isn't found in the current workspace,
       // attempt to find a workspace in the given direction.
       tiling_focus_target(origin_container, direction)?.map_or_else(
-        || workspace_focus_target(origin_container, direction, state),
+        || {
+          if wrap_around_workspace {
+            wrapped_focus_target(origin_container, direction)
+          } else {
+            workspace_focus_target(origin_container, direction, state)
+          }
+        },
         |container| Ok(Some(container)),
       )?
     }
@@ -73,13 +199,26 @@ pub fn focus_in_direction(
           floating_focus_target(origin_container, direction)
         }
         WindowState::Fullscreen(_) => {
-          workspace_focus_target(origin_container, direction, state)?
+          if wrap_around_workspace {
+            wrapped_focus_target(origin_container, direction)?
+          } else {
+            workspace_focus_target(origin_container, direction, state)?
+          }
         }
         _ => None,
       }
     }
     Container::Workspace(_) => {
-      workspace_focus_target(origin_container, direction, state)?
+      if wrap_around_workspace {
+        origin_container
+          .as_workspace()
+          .and_then(|workspace| {
+            workspace.descendant_in_direction(&direction.inverse())
+          })
+          .map(Into::into)
+      } else {
+        workspace_focus_target(origin_container, direction, state)?
+      }
     }
     _ => None,
   };
@@ -91,6 +230,19 @@ pub fn focus_in_direction(
   }
 
   Ok(())
+}
+
+/// Gets the opposite tiled edge of the current workspace.
+fn wrapped_focus_target(
+  origin_container: &Container,
+  direction: &Direction,
+) -> anyhow::Result<Option<Container>> {
+  let workspace = origin_container.workspace().context("No workspace.")?;
+  Ok(
+    workspace
+      .descendant_in_direction(&direction.inverse())
+      .map(Into::into),
+  )
 }
 
 fn floating_focus_target(
