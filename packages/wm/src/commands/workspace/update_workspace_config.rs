@@ -36,6 +36,11 @@ pub fn update_workspace_config(
       .or(current_config.display_name.clone()),
     bind_to_monitor: new_config
       .bind_to_monitor
+      .map(|index| {
+        wm_common::MonitorBinding::Single(
+          wm_common::MonitorSelector::Index(index),
+        )
+      })
       .or(current_config.bind_to_monitor),
     keep_alive: new_config.keep_alive.unwrap_or(current_config.keep_alive),
   };

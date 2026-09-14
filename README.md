@@ -346,6 +346,49 @@ workspaces:
     keep_alive: false
 ```
 
+`bind_to_monitor` accepts a single selector or a non-empty ordered list:
+
+- A number: zero-based monitor index, left-to-right (top-to-bottom for ties).
+- `main`: the primary monitor selected in system settings.
+- `secondary`: the non-primary monitor, only when exactly two monitors exist.
+- Any other string: a case-insensitive regex against the monitor's friendly
+  name. Patterns match substrings unless anchored with `^` and `$`.
+
+```yaml
+workspaces:
+  - name: "1"
+    bind_to_monitor: main
+    keep_alive: true
+  - name: "Z"
+    bind_to_monitor: ['^DELL P2725D$', 'LG.*', main]
+    keep_alive: true
+  - name: "A"
+    bind_to_monitor: [2, 'LG.*', main]
+    keep_alive: true
+```
+
+Selectors are tried in list order; the first matching selector wins. If a
+pattern matches multiple monitors, the leftmost match wins. Identical monitor
+models may have identical names, so use numeric selectors when you need to
+distinguish them by position. A number in a list is an unconditional preference
+whenever that index exists, so place it after name patterns when it is intended
+only as a fallback.
+
+Run `glazewm query monitors` to inspect `friendlyName` and `isPrimary`.
+On Windows, `deviceName` (such as `\\.\DISPLAY1`) remains the adapter name;
+regex selectors match only `friendlyName`. Some displays do not provide a
+friendly name and cannot match regex selectors. `built-in` and `external` are
+not special selectors. Invalid regexes and empty lists are configuration errors.
+
+Bindings are resolved on startup and workspace activation, and active bound
+workspaces are reassigned after config reloads or display changes. When nothing
+matches, activation falls back to the focused monitor; already-active workspaces
+are left where they are after normal disconnected-monitor recovery. Each monitor
+still needs a workspace, so keep enough workspace definitions for your displays.
+Manual workspace moves remain available; bindings are reapplied on the next
+reload or display change. The `update-workspace-config --bind-to-monitor` CLI
+option continues to accept a numeric index; use YAML for patterns and lists.
+
 ### Config: Window rules
 
 Commands can be run when a window is first launched. This is useful for adding window-specific behaviors like always starting a window as fullscreen or assigning to a specific workspace.

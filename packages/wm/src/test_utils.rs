@@ -97,6 +97,8 @@ impl NativeMonitorProperties {
   #[builder]
   pub fn mock(
     #[builder(default = String::new())] device_name: String,
+    friendly_name: Option<String>,
+    #[builder(default = false)] is_primary: bool,
     #[builder(default = mock_bounds())] bounds: Rect,
     #[builder(default = mock_working_area())] working_area: Rect,
     #[builder(default = MOCK_DPI)] dpi: u32,
@@ -104,6 +106,8 @@ impl NativeMonitorProperties {
   ) -> Self {
     Self {
       device_name,
+      friendly_name,
+      is_primary,
       bounds,
       working_area,
       dpi,

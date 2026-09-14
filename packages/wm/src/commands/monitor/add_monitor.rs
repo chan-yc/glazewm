@@ -39,31 +39,33 @@ pub fn add_monitor(
   Ok(monitor)
 }
 
-pub fn move_bounded_workspaces_to_new_monitor(
-  monitor: &Monitor,
+/// Reconciles workspace preferences against the complete monitor topology.
+pub fn reconcile_workspace_bindings(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  let bound_workspace_configs = config
-    .value
-    .workspaces
-    .iter()
-    .filter(|config| {
-      config.bind_to_monitor.is_some_and(|monitor_index| {
-        monitor.index() == monitor_index as usize
-      })
-    })
-    .collect::<Vec<_>>();
-
-  for workspace_config in bound_workspace_configs {
+  let monitors = state.monitors();
+  for workspace_config in &config.value.workspaces {
+    let Some(monitor) = workspace_config
+      .bind_to_monitor
+      .as_ref()
+      .and_then(|binding| Monitor::resolve_binding(binding, &monitors))
+    else {
+      continue;
+    };
     let existing_workspace =
       state.workspace_by_name(&workspace_config.name);
 
     if let Some(existing_workspace) = existing_workspace {
-      // Move workspaces that should be bound to the newly added monitor.
+      if existing_workspace
+        .monitor()
+        .is_some_and(|parent| parent.id() == monitor.id())
+      {
+        continue;
+      }
       move_workspace_to_monitor(
         &existing_workspace,
-        monitor,
+        &monitor,
         state,
         config,
       )?;
@@ -78,11 +80,11 @@ pub fn move_bounded_workspaces_to_new_monitor(
     }
   }
 
-  // Make sure the monitor has at least one workspace. This will
-  // automatically prioritize bound workspace configs and fall back to the
-  // first available one if needed.
-  if monitor.child_count() == 0 {
-    activate_workspace(None, Some(monitor.clone()), state, config)?;
+  // Fill empty monitors only after all moves, including swaps, are done.
+  for monitor in monitors {
+    if monitor.child_count() == 0 {
+      activate_workspace(None, Some(monitor), state, config)?;
+    }
   }
 
   Ok(())
@@ -90,6 +92,8 @@ pub fn move_bounded_workspaces_to_new_monitor(
 
 // TODO: Move to its own file once `swap-workspace` PR is merged.
 // Ref: https://github.com/glzr-io/glazewm/pull/980.
+/// Moves a workspace while leaving empty-monitor recovery to
+/// reconciliation.
 pub fn move_workspace_to_monitor(
   workspace: &Workspace,
   target_monitor: &Monitor,
@@ -129,19 +133,10 @@ pub fn move_workspace_to_monitor(
     .queue_container_to_redraw(workspace.clone())
     .queue_container_to_redraw(displayed_workspace);
 
-  match origin_monitor.child_count() {
-    0 => {
-      // Prevent origin monitor from having no workspaces.
-      activate_workspace(None, Some(origin_monitor), state, config)?;
-    }
-    _ => {
-      // Redraw the workspace on the origin monitor.
-      state.pending_sync.queue_container_to_redraw(
-        origin_monitor
-          .displayed_workspace()
-          .context("No displayed workspace.")?,
-      );
-    }
+  if let Some(displayed_workspace) = origin_monitor.displayed_workspace() {
+    state
+      .pending_sync
+      .queue_container_to_redraw(displayed_workspace);
   }
 
   sort_workspaces(target_monitor, config)?;

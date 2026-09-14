@@ -7,7 +7,10 @@ use wm_common::{WindowRuleEvent, WmEvent};
 use wm_platform::NativeWindowWindowsExt;
 
 use crate::{
-  commands::{window::run_window_rules, workspace::sort_workspaces},
+  commands::{
+    monitor::reconcile_workspace_bindings, window::run_window_rules,
+    workspace::sort_workspaces,
+  },
   traits::{CommonGetters, TilingSizeGetters, WindowGetters},
   user_config::UserConfig,
   wm::WindowManager,
@@ -34,6 +37,8 @@ pub fn reload_config(
   }
 
   update_workspace_configs(state, config)?;
+
+  reconcile_workspace_bindings(state, config)?;
 
   update_container_gaps(state, config);
 
@@ -112,7 +117,11 @@ fn update_workspace_configs(
         // workspace has been removed. So, we reassign the first suitable
         // workspace config to the workspace.
         config
-          .workspace_config_for_monitor(&monitor, &workspaces)
+          .workspace_config_for_monitor(
+            &monitor,
+            &workspaces,
+            &state.monitors(),
+          )
           .or_else(|| config.next_inactive_workspace_config(&workspaces))
       });
 
