@@ -374,7 +374,12 @@ distinguish them by position. A number in a list is an unconditional preference
 whenever that index exists, so place it after name patterns when it is intended
 only as a fallback.
 
-Run `glazewm query monitors` to inspect `friendlyName` and `isPrimary`.
+Run `glazewm list-monitors` for a readable list of monitor indices, primary
+status, friendly names, resolution, and position. It includes copyable
+`bind_to_monitor` values with escaped name patterns and warns when a name
+matches multiple displays. The command requires a running GlazeWM instance.
+For scripts, `glazewm query monitors` retains its JSON output, including
+`friendlyName` and `isPrimary`.
 On Windows, `deviceName` (such as `\\.\DISPLAY1`) remains the adapter name;
 regex selectors match only `friendlyName`. Some displays do not provide a
 friendly name and cannot match regex selectors. `built-in` and `external` are

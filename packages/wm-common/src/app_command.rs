@@ -34,6 +34,11 @@ pub enum AppCommand {
     command: QueryCommand,
   },
 
+  /// Lists monitors with readable names and workspace binding selectors.
+  ///
+  /// Requires an already running instance of the window manager.
+  ListMonitors,
+
   /// Invokes a window manager command.
   ///
   /// Requires an already running instance of the window manager.

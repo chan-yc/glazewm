@@ -314,7 +314,9 @@ impl IpcServer {
 
         ClientResponseData::EventUnsubscribe
       }
-      AppCommand::Start { .. } => bail!("Unsupported IPC command."),
+      AppCommand::Start { .. } | AppCommand::ListMonitors => {
+        bail!("Unsupported IPC command.")
+      }
     };
 
     Ok(response_data)
