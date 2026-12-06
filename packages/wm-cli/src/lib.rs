@@ -6,7 +6,8 @@ use std::fmt::Write;
 use anyhow::{bail, Context};
 use regex::RegexBuilder;
 use wm_common::{
-  AppCommand, ClientResponseData, ContainerDto, MonitorDto,
+  join_command_line, AppCommand, ClientResponseData, ContainerDto,
+  MonitorDto,
 };
 use wm_ipc_client::IpcClient;
 
@@ -20,7 +21,7 @@ pub async fn start(args: Vec<String>) -> anyhow::Result<()> {
   let message = if list_monitors {
     "query monitors".to_string()
   } else {
-    args[1..].join(" ")
+    join_command_line(&args[1..])
   };
   client
     .send(&message)

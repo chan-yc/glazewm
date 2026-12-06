@@ -269,8 +269,9 @@ pub enum InvokeCommand {
 
 /// Splits a command into arguments, keeping quoted text together.
 ///
-/// Double quotes honor backslash escapes. Single quotes are literal.
-/// Returns an error when a quote is not closed.
+/// A backslash outside quotes is literal, so Windows paths stay intact.
+/// Inside double quotes, a backslash escapes only `"` and `\`. Single
+/// quotes are literal. Returns an error when a quote is not closed.
 pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
   let mut args = Vec::new();
   let mut current = String::new();
@@ -291,8 +292,12 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
       Some('"') => {
         if ch == '\\' {
           match chars.next() {
-            Some(escaped) => current.push(escaped),
-            None => anyhow::bail!("Unclosed quote in command."),
+            Some(escaped @ ('"' | '\\')) => current.push(escaped),
+            Some(next) => {
+              current.push('\\');
+              current.push(next);
+            }
+            None => current.push('\\'),
           }
         } else if ch == '"' {
           quote = None;
@@ -311,12 +316,6 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
         } else if ch == '"' || ch == '\'' {
           quote = Some(ch);
           in_token = true;
-        } else if ch == '\\' {
-          match chars.next() {
-            Some(escaped) => current.push(escaped),
-            None => current.push('\\'),
-          }
-          in_token = true;
         } else {
           current.push(ch);
           in_token = true;
@@ -332,6 +331,36 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
     args.push(current);
   }
   Ok(args)
+}
+
+/// Joins arguments so [`split_command_line`] returns the same list.
+///
+/// Arguments that contain whitespace or quotes are wrapped in double
+/// quotes. Backslashes and quotes inside that wrapping are escaped.
+#[must_use]
+pub fn join_command_line(args: &[String]) -> String {
+  args
+    .iter()
+    .map(|arg| {
+      if arg.is_empty()
+        || arg.contains(char::is_whitespace)
+        || arg.contains(['"', '\''])
+      {
+        let mut quoted = String::from("\"");
+        for ch in arg.chars() {
+          if ch == '\\' || ch == '"' {
+            quoted.push('\\');
+          }
+          quoted.push(ch);
+        }
+        quoted.push('"');
+        quoted
+      } else {
+        arg.clone()
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 impl<'de> Deserialize<'de> for InvokeCommand {
@@ -548,6 +577,25 @@ mod tests {
       other => panic!("unexpected command: {other:?}"),
     }
 
+    assert_eq!(
+      split_command_line(r"shell-exec C:\Windows\notepad.exe")?,
+      vec![
+        "shell-exec".to_string(),
+        r"C:\Windows\notepad.exe".to_string()
+      ]
+    );
+    assert_eq!(
+      split_command_line(r#""C:\Program Files\Git\git-bash.exe""#)?,
+      vec![r"C:\Program Files\Git\git-bash.exe".to_string()]
+    );
+    let argv = vec![
+      "update-workspace-config".to_string(),
+      "--bind-to-monitor".to_string(),
+      "[office, main]".to_string(),
+    ];
+    assert_eq!(split_command_line(&join_command_line(&argv))?, argv);
+    let path = vec![r"C:\Program Files\Git\git-bash.exe".to_string()];
+    assert_eq!(split_command_line(&join_command_line(&path))?, path);
     assert!(split_command_line("focus --direction \"left").is_err());
     let focus = InvokeCommand::try_parse_from(
       iter::once(String::new())

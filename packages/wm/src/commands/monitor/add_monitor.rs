@@ -71,6 +71,12 @@ pub fn reconcile_workspace_bindings(
         .monitor()
         .is_some_and(|parent| parent.id() == monitor.id())
       {
+        // A later config entry that was already visible must reclaim the
+        // screen after an earlier move hid it. Skipping the move is not
+        // enough.
+        if displayed_before.contains(&existing_workspace.id()) {
+          show_previously_displayed(&existing_workspace, &monitor, state);
+        }
         continue;
       }
       move_workspace_to_monitor(
@@ -108,6 +114,33 @@ pub fn reconcile_workspace_bindings(
   }
 
   Ok(())
+}
+
+/// Shows `workspace` on `monitor` without moving it or the root focus.
+///
+/// The workspace that was on screen is queued for redraw so its windows
+/// are hidden. Does nothing when `workspace` is already displayed.
+fn show_previously_displayed(
+  workspace: &Workspace,
+  monitor: &Monitor,
+  state: &mut WmState,
+) {
+  let previous = monitor.displayed_workspace();
+  if previous
+    .as_ref()
+    .is_some_and(|shown| shown.id() == workspace.id())
+  {
+    return;
+  }
+
+  let focused = workspace.clone().into();
+  set_focused_descendant(&focused, Some(&focused));
+  state
+    .pending_sync
+    .queue_container_to_redraw(workspace.clone());
+  if let Some(previous) = previous {
+    state.pending_sync.queue_container_to_redraw(previous);
+  }
 }
 
 // TODO: Move to its own file once `swap-workspace` PR is merged.
