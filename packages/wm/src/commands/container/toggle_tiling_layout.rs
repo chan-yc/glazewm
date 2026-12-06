@@ -24,6 +24,7 @@ pub fn toggle_tiling_layout(
 }
 
 /// Sets the layout algorithm of the target directional container.
+#[allow(clippy::needless_pass_by_value)]
 pub fn set_tiling_layout(
   container: Container,
   state: &mut WmState,
@@ -81,8 +82,13 @@ pub fn apply_layout(
     .find(|resolved| *resolved != current)
     .unwrap_or(current.clone());
 
+  // Update direction before emitting so a combined change reports the
+  // new layout in both event payloads.
   if resolved.1 != current.1 {
     target.set_tiling_direction(resolved.1.clone());
+  }
+  set_tiling_layout(container, state, &resolved.0)?;
+  if resolved.1 != current.1 {
     state
       .pending_sync
       .queue_containers_to_redraw(target.tiling_children());
@@ -91,7 +97,7 @@ pub fn apply_layout(
       new_tiling_direction: resolved.1,
     });
   }
-  set_tiling_layout(container, state, &resolved.0)
+  Ok(())
 }
 
 #[cfg(test)]

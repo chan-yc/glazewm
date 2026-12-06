@@ -1,6 +1,6 @@
 use anyhow::Context;
 
-use super::flatten_split_container;
+use super::unwrap_singleton_split;
 use crate::{
   models::Container,
   traits::{CommonGetters, TilingSizeGetters, MIN_TILING_SIZE},
@@ -19,7 +19,7 @@ pub fn detach_container(child_to_remove: Container) -> anyhow::Result<()> {
     .and_then(|parent| parent.as_split().cloned())
   {
     if split_parent.child_count() == 1 {
-      flatten_split_container(split_parent)?;
+      unwrap_singleton_split(split_parent)?;
     }
   }
 

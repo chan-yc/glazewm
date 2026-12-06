@@ -117,18 +117,27 @@ use `inner_gap`. Their stored tile proportions are preserved when switching
 layouts. Resizing skips accordion parents and selects the nearest tiled
 ancestor with the requested orientation; without one, resizing is a no-op.
 
-Nested stacks use the existing split tree. `toggle-tiling-direction` retains
-its existing split-creation behavior; use `layout horizontal` or `layout
-vertical` to change an existing stack's orientation without creating a split.
+Nested stacks use the existing split tree. `toggle-tiling-direction` on a
+window that has tiled siblings still creates an inverse split. A one-window
+accordion keeps its layout: toggling direction changes that accordion's
+orientation, and if it is the only tiled child of its parent the layout is
+promoted onto the parent. Use `layout horizontal` or `layout vertical` to
+change a multi-window stack's orientation without creating a split.
 Workspace and split IPC DTOs expose `tilingLayout`, and layout changes emit
-`tiling_layout_changed` events.
+`tiling_layout_changed` events. When direction and layout change together,
+both events describe the container after both updates.
+
+On Windows, accordion windows are restacked after positions are applied,
+most recently focused first, so the focused window stays above the rest of
+its stack. macOS has no public window z-order API, so those windows keep
+the system order.
 
 For a development instance, run `resources/scripts/test-accordion.ps1
 -WorkspaceId <id>` against a workspace containing exactly two direct tiled
 windows. This checks IPC geometry, cycling, and root targeting, then restores
-the original layout. Supply `-Padding` for the effective pixel padding if it
-differs from 30. Native overlap, focus, and mixed-DPI behavior should also be
-checked on the desktop.
+the original layout. It does not check z-order. Supply `-Padding` for the
+effective pixel padding if it differs from 30. Native overlap, focus, and
+mixed-DPI behavior should also be checked on the desktop.
 
 ## Contributing
 
@@ -327,54 +336,6 @@ workspaces:
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
 ```
-
-`bind_to_monitor` accepts a single selector or a non-empty ordered list:
-
-- A number: zero-based monitor index, left-to-right (top-to-bottom for ties).
-- `main`: the primary monitor selected in system settings.
-- `secondary`: the non-primary monitor, only when exactly two monitors exist.
-- Any other string: a case-insensitive regex against the monitor's friendly
-  name. Patterns match substrings unless anchored with `^` and `$`.
-
-```yaml
-workspaces:
-  - name: "1"
-    bind_to_monitor: main
-    keep_alive: true
-  - name: "Z"
-    bind_to_monitor: ['^DELL P2725D$', 'LG.*', main]
-    keep_alive: true
-  - name: "A"
-    bind_to_monitor: [2, 'LG.*', main]
-    keep_alive: true
-```
-
-Selectors are tried in list order; the first matching selector wins. If a
-pattern matches multiple monitors, the leftmost match wins. Identical monitor
-models may have identical names, so use numeric selectors when you need to
-distinguish them by position. A number in a list is an unconditional preference
-whenever that index exists, so place it after name patterns when it is intended
-only as a fallback.
-
-Run `glazewm list-monitors` for a readable list of monitor indices, primary
-status, friendly names, resolution, and position. It includes copyable
-`bind_to_monitor` values with escaped name patterns and warns when a name
-matches multiple displays. The command requires a running GlazeWM instance.
-For scripts, `glazewm query monitors` retains its JSON output, including
-`friendlyName` and `isPrimary`.
-On Windows, `deviceName` (such as `\\.\DISPLAY1`) remains the adapter name;
-regex selectors match only `friendlyName`. Some displays do not provide a
-friendly name and cannot match regex selectors. `built-in` and `external` are
-not special selectors. Invalid regexes and empty lists are configuration errors.
-
-Bindings are resolved on startup and workspace activation, and active bound
-workspaces are reassigned after config reloads or display changes. When nothing
-matches, activation falls back to the focused monitor; already-active workspaces
-are left where they are after normal disconnected-monitor recovery. Each monitor
-still needs a workspace, so keep enough workspace definitions for your displays.
-Manual workspace moves remain available; bindings are reapplied on the next
-reload or display change. The `update-workspace-config --bind-to-monitor` CLI
-option continues to accept a numeric index; use YAML for patterns and lists.
 
 ### Config: Window rules
 

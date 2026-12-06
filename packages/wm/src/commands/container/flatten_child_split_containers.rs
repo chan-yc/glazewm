@@ -1,6 +1,8 @@
+use wm_common::TilingLayout;
+
 use super::flatten_split_container;
 use crate::{
-  models::Container,
+  models::{Container, SplitContainer},
   traits::{CommonGetters, TilingDirectionGetters, TilingLayoutGetters},
 };
 
@@ -65,6 +67,50 @@ pub fn flatten_child_split_containers(
   Ok(())
 }
 
+/// Unwraps a one-child split that is about to lose its last child.
+///
+/// An accordion that is its parent's only tiling child is promoted, so
+/// the parent keeps that layout. Every other one-child split is unwrapped
+/// without copying its layout onto siblings.
+pub fn unwrap_singleton_split(
+  split: SplitContainer,
+) -> anyhow::Result<()> {
+  if split.tiling_layout() == TilingLayout::Accordion {
+    if let Some(parent) = split.parent() {
+      if parent.tiling_children().count() == 1 {
+        return flatten_child_split_containers(&parent);
+      }
+    }
+  }
+
+  flatten_split_container(split)
+}
+
+/// Drops a redundant one-child tiles split before its window is moved.
+///
+/// A one-child accordion is promoted when it is the parent's only tiling
+/// child. When the parent has other tiling children, the accordion stays
+/// attached so the group is not discarded by a move that does not happen
+/// and the siblings do not become an accordion.
+pub fn release_singleton_split(
+  split: &SplitContainer,
+) -> anyhow::Result<()> {
+  if split.child_count() != 1 || split.is_detached() {
+    return Ok(());
+  }
+
+  if split.tiling_layout() == TilingLayout::Accordion {
+    if let Some(parent) = split.parent() {
+      if parent.tiling_children().count() == 1 {
+        flatten_child_split_containers(&parent)?;
+      }
+    }
+    return Ok(());
+  }
+
+  flatten_split_container(split.clone())
+}
+
 #[cfg(test)]
 mod tests {
   use wm_common::{TilingDirection, TilingLayout};
@@ -113,6 +159,49 @@ mod tests {
 
     assert_eq!(workspace.tiling_direction(), TilingDirection::Horizontal);
     assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    Ok(())
+  }
+
+  /// Promotes a one-window accordion when it is the only tiled child.
+  #[test]
+  fn unwrap_promotes_sole_accordion() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![split.clone().into()])
+      .call();
+
+    unwrap_singleton_split(split)?;
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
+    Ok(())
+  }
+
+  /// Keeps a one-window accordion when tiled siblings would change layout.
+  #[test]
+  fn release_keeps_accordion_beside_sibling() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let sibling = TilingWindow::mock().call();
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![split.clone().into(), sibling.into()])
+      .call();
+
+    release_singleton_split(&split)?;
+
+    assert!(!split.is_detached());
+    assert_eq!(split.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
     Ok(())
   }
 }

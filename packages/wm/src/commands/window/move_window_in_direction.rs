@@ -4,8 +4,8 @@ use wm_platform::{Direction, Rect};
 
 use crate::{
   commands::container::{
-    flatten_child_split_containers, flatten_split_container,
-    move_container_within_tree, resize_tiling_container,
+    flatten_child_split_containers, move_container_within_tree,
+    release_singleton_split, resize_tiling_container,
     set_focused_descendant, wrap_in_split_container,
   },
   models::{
@@ -61,7 +61,7 @@ fn move_tiling_window(
     .and_then(|parent| parent.as_split().cloned())
   {
     if split_parent.child_count() == 1 {
-      flatten_split_container(split_parent)?;
+      release_singleton_split(&split_parent)?;
     }
   }
 
@@ -570,6 +570,39 @@ mod accordion_tests {
     assert_eq!(workspace.children()[2].id(), windows[1].id());
     assert_eq!(*workspace.borrow_child_focus_order(), focus_order);
     assert_eq!(state.pending_sync.containers_to_redraw().len(), 4);
+    Ok(())
+  }
+
+  /// Promotes a sole accordion instead of dropping it on a no-op move.
+  #[test]
+  fn move_promotes_sole_accordion_when_no_neighbor_monitor(
+  ) -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let window = TilingWindow::mock().call();
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![split.into()])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Right,
+      &mut state,
+      &config,
+    )?;
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
     Ok(())
   }
 }
