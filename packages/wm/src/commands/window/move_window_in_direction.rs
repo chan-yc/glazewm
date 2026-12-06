@@ -1,19 +1,21 @@
 use anyhow::Context;
-use wm_common::{TilingDirection, WindowState};
+use wm_common::{TilingDirection, TilingLayout, WindowState};
 use wm_platform::{Direction, Rect};
 
 use crate::{
   commands::container::{
     flatten_child_split_containers, flatten_split_container,
-    move_container_within_tree, resize_tiling_container,
-    set_focused_descendant, wrap_in_split_container,
+    move_container_within_tree, release_singleton_split,
+    resize_tiling_container, set_focused_descendant,
+    wrap_in_split_container,
   },
   models::{
     DirectionContainer, Monitor, NonTilingWindow, SplitContainer,
     TilingContainer, TilingWindow, WindowContainer,
   },
   traits::{
-    CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
+    CommonGetters, PositionGetters, TilingDirectionGetters,
+    TilingLayoutGetters, WindowGetters,
   },
   user_config::UserConfig,
   wm_state::WmState,
@@ -54,13 +56,22 @@ fn move_tiling_window(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  // Flatten the parent split container if it only contains the window.
-  if let Some(split_parent) = window_to_move
+  // A one-window accordion beside other tiles is that parent's slot.
+  // Hoist the window into the slot before deciding the move, unless the
+  // move would not change the tree. Flattening first would destroy the
+  // accordion on a move that has nowhere to go.
+  if let Some(accordion) = accordion_slot_beside_siblings(&window_to_move)
+  {
+    if !accordion_slot_move_changes_tree(&accordion, direction, state)? {
+      return Ok(());
+    }
+    flatten_split_container(accordion)?;
+  } else if let Some(split_parent) = window_to_move
     .parent()
     .and_then(|parent| parent.as_split().cloned())
   {
     if split_parent.child_count() == 1 {
-      flatten_split_container(split_parent)?;
+      release_singleton_split(&split_parent)?;
     }
   }
 
@@ -126,6 +137,68 @@ fn move_tiling_window(
   }
 }
 
+/// A one-window accordion whose parent has other tiling children.
+///
+/// The accordion is the slot those siblings see. Moves are decided from
+/// that slot, then the window is hoisted into it.
+fn accordion_slot_beside_siblings(
+  window: &TilingWindow,
+) -> Option<SplitContainer> {
+  let accordion = window
+    .parent()
+    .and_then(|parent| parent.as_split().cloned())
+    .filter(|split| {
+      split.child_count() == 1
+        && split.tiling_layout() == TilingLayout::Accordion
+    })?;
+  let parent = accordion.parent()?;
+  (parent.tiling_children().count() > 1).then_some(accordion)
+}
+
+/// Whether moving `accordion` in `direction` would change the tree.
+///
+/// An edge move on a workspace is unchanged when the neighboring monitor
+/// has no workspace. Every other slot move swaps, crosses monitors,
+/// inserts into an ancestor, or inverts the workspace.
+fn accordion_slot_move_changes_tree(
+  accordion: &SplitContainer,
+  direction: &Direction,
+  state: &WmState,
+) -> anyhow::Result<bool> {
+  let parent = accordion
+    .parent()
+    .context("No parent.")?
+    .as_direction_container()
+    .context("No direction container.")?;
+  let matches_direction = parent.tiling_direction()
+    == TilingDirection::from_direction(direction);
+  if !matches_direction {
+    return Ok(true);
+  }
+
+  let sibling = match direction {
+    Direction::Up | Direction::Left => accordion
+      .prev_siblings()
+      .find_map(|sibling| sibling.as_tiling_container().ok()),
+    _ => accordion
+      .next_siblings()
+      .find_map(|sibling| sibling.as_tiling_container().ok()),
+  };
+  if sibling.is_some() {
+    return Ok(true);
+  }
+
+  if parent.is_workspace() {
+    let monitor = accordion.monitor().context("No monitor.")?;
+    let target_workspace = state
+      .monitor_in_direction(&monitor, direction)?
+      .and_then(|monitor| monitor.displayed_workspace());
+    return Ok(target_workspace.is_some());
+  }
+
+  Ok(true)
+}
+
 /// Gets the next sibling `TilingWindow` or `SplitContainer` in the given
 /// direction.
 fn tiling_sibling_in_direction(
@@ -164,6 +237,13 @@ fn move_to_sibling_container(
         .pending_sync
         .queue_container_to_redraw(sibling_window)
         .queue_container_to_redraw(window_to_move);
+      if parent.as_direction_container()?.tiling_layout()
+        == TilingLayout::Accordion
+      {
+        state
+          .pending_sync
+          .queue_containers_to_redraw(parent.tiling_children());
+      }
     }
     TilingContainer::Split(sibling_split) => {
       let sibling_descendant =
@@ -299,6 +379,7 @@ fn invert_workspace_tiling_direction(
       workspace.tiling_direction(),
       config.value.gaps.clone(),
     );
+    split_container.set_tiling_layout(workspace.tiling_layout());
 
     wrap_in_split_container(
       &split_container,
@@ -309,6 +390,7 @@ fn invert_workspace_tiling_direction(
 
   // Invert the tiling direction of the workspace.
   workspace.set_tiling_direction(workspace.tiling_direction().inverse());
+  workspace.set_tiling_layout(TilingLayout::Tiles);
 
   let target_index = match direction {
     Direction::Left | Direction::Up => 0,
@@ -523,4 +605,238 @@ fn snap_to_monitor_edge(
   };
 
   window_pos.translate_to_coordinates(x, y)
+}
+
+#[cfg(test)]
+mod accordion_tests {
+  use super::*;
+  use crate::{
+    models::{Monitor, Workspace},
+    test_utils::mock_wm_state,
+  };
+
+  /// Checks that an accordion swap preserves MRU and redraws every
+  /// sibling.
+  #[test]
+  fn accordion_swap_redraws_all_children() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let windows = (0..4)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+    let workspace = Workspace::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    set_focused_descendant(&windows[1].clone().into(), None);
+    let focus_order = workspace.borrow_child_focus_order().clone();
+
+    move_to_sibling_container(
+      windows[1].clone(),
+      windows[2].clone().into(),
+      &Direction::Right,
+      &mut state,
+    )?;
+
+    assert_eq!(workspace.children()[2].id(), windows[1].id());
+    assert_eq!(*workspace.borrow_child_focus_order(), focus_order);
+    assert_eq!(state.pending_sync.containers_to_redraw().len(), 4);
+    Ok(())
+  }
+
+  /// Promotes a sole accordion instead of dropping it on a no-op move.
+  #[test]
+  fn move_promotes_sole_accordion_when_no_neighbor_monitor(
+  ) -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let window = TilingWindow::mock().call();
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![split.into()])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Right,
+      &mut state,
+      &config,
+    )?;
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
+    Ok(())
+  }
+
+  /// Swaps a one-window accordion with the neighboring slot.
+  #[test]
+  fn move_swaps_accordion_slot_with_sibling() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let accordion = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![
+        sibling.clone().into(),
+        accordion.clone().into(),
+      ])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Left,
+      &mut state,
+      &config,
+    )?;
+
+    assert!(accordion.is_detached());
+    assert_eq!(workspace.children()[0].id(), window.id());
+    assert_eq!(workspace.children()[1].id(), sibling.id());
+    assert!(workspace.children().iter().all(|child| !child.is_split()));
+    Ok(())
+  }
+
+  /// Leaves the accordion in place when an edge move has no monitor.
+  #[test]
+  fn edge_move_without_monitor_keeps_accordion() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let accordion = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![
+        accordion.clone().into(),
+        sibling.clone().into(),
+      ])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Left,
+      &mut state,
+      &config,
+    )?;
+
+    assert!(!accordion.is_detached());
+    assert_eq!(accordion.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(accordion.children()[0].id(), window.id());
+    assert_eq!(workspace.children()[0].id(), accordion.id());
+    assert_eq!(workspace.children()[1].id(), sibling.id());
+    Ok(())
+  }
+
+  /// Inverts from the hoisted window instead of wrapping its sibling.
+  #[test]
+  fn perpendicular_move_does_not_wrap_sibling() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let accordion = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![sibling.clone().into(), accordion.into()])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Up,
+      &mut state,
+      &config,
+    )?;
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
+    assert_eq!(workspace.children()[1].id(), sibling.id());
+    assert!(workspace.children().iter().all(|child| !child.is_split()));
+    Ok(())
+  }
+
+  /// Moves an accordion at the workspace edge onto the next monitor.
+  #[test]
+  fn edge_move_crosses_to_next_monitor() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let accordion = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let origin_workspace = Workspace::mock()
+      .name("origin".to_string())
+      .tiling_containers(vec![
+        sibling.clone().into(),
+        accordion.clone().into(),
+      ])
+      .call();
+    let target_workspace =
+      Workspace::mock().name("target".to_string()).call();
+    let origin = Monitor::mock()
+      .workspaces(vec![origin_workspace.clone()])
+      .call();
+    let target = Monitor::mock()
+      .workspaces(vec![target_workspace.clone()])
+      .call();
+    let mut properties = target.native_properties();
+    properties.bounds = Rect::from_xy(1680, 0, 1680, 1050);
+    target.set_native_properties(properties);
+    crate::commands::container::attach_container(
+      &origin.into(),
+      &state.root_container.clone().into(),
+      None,
+    )?;
+    crate::commands::container::attach_container(
+      &target.into(),
+      &state.root_container.clone().into(),
+      None,
+    )?;
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Right,
+      &mut state,
+      &config,
+    )?;
+
+    assert_eq!(
+      window.workspace().context("No workspace.")?.id(),
+      target_workspace.id()
+    );
+    assert!(accordion.is_detached());
+    assert_eq!(origin_workspace.children()[0].id(), sibling.id());
+    Ok(())
+  }
 }

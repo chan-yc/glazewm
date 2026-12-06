@@ -6,7 +6,7 @@ use tracing::Level;
 use uuid::Uuid;
 use wm_platform::{Delta, Direction, LengthValue, OpacityValue};
 
-use crate::TilingDirection;
+use crate::{LayoutDescription, TilingDirection, TilingLayout};
 
 const VERSION: &str = env!("VERSION_NUMBER");
 
@@ -144,6 +144,7 @@ pub enum SubscribableEvent {
   MonitorUpdated,
   MonitorRemoved,
   TilingDirectionChanged,
+  TilingLayoutChanged,
   UserConfigChanged,
   WindowManaged,
   WindowUnmanaged,
@@ -231,9 +232,20 @@ pub enum InvokeCommand {
   ToggleMinimized,
   ToggleTiling,
   ToggleTilingDirection,
+  ToggleTilingLayout,
+  Layout {
+    #[clap(long)]
+    root: bool,
+    #[clap(required = true, num_args = 1.., value_enum)]
+    layouts: Vec<LayoutDescription>,
+  },
   SetTilingDirection {
     #[clap(required = true)]
     tiling_direction: TilingDirection,
+  },
+  SetTilingLayout {
+    #[clap(required = true)]
+    tiling_layout: TilingLayout,
   },
   WmCycleFocus {
     #[clap(long, default_value_t = false)]
@@ -306,9 +318,15 @@ pub struct InvokeAdjustBordersCommand {
 }
 
 #[derive(Args, Clone, Debug, PartialEq, Serialize)]
-#[group(required = true, multiple = false)]
+#[group(skip)]
+#[command(group(clap::ArgGroup::new("focus_target").required(true).multiple(false).args(["direction", "container_id", "workspace_in_direction", "workspace", "monitor", "next_active_workspace", "prev_active_workspace", "next_workspace", "prev_workspace", "next_active_workspace_on_monitor", "prev_active_workspace_on_monitor", "recent_workspace"])))]
 #[allow(clippy::struct_excessive_bools)]
 pub struct InvokeFocusCommand {
+  /// Wrap tiled focus within the workspace instead of crossing monitors.
+  #[clap(long, requires = "direction", conflicts_with_all = ["container_id", "workspace_in_direction", "workspace", "monitor", "next_active_workspace", "prev_active_workspace", "next_workspace", "prev_workspace", "next_active_workspace_on_monitor", "prev_active_workspace_on_monitor", "recent_workspace"])]
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub wrap_around_workspace: bool,
+
   #[clap(long)]
   pub direction: Option<Direction>,
 
@@ -431,4 +449,38 @@ pub struct InvokeUpdateWorkspaceConfig {
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
+}
+
+#[cfg(test)]
+mod focus_tests {
+  use super::*;
+
+  /// Keeps legacy targets exclusive while allowing directional modifiers.
+  #[test]
+  fn focus_options_preserve_legacy_parsing() {
+    for arguments in [
+      vec!["--direction", "left"],
+      vec!["--workspace", "Z"],
+      vec!["--next-workspace"],
+      vec!["--direction", "right", "--wrap-around-workspace"],
+    ] {
+      let parsed = AppCommand::try_parse_from(
+        ["glazewm", "command", "focus"].into_iter().chain(arguments),
+      );
+      assert!(parsed.is_ok(), "{parsed:?}");
+    }
+    for arguments in [
+      vec!["--wrap-around-workspace"],
+      vec!["--workspace", "Z", "--wrap-around-workspace"],
+      vec!["--direction", "left", "--workspace", "Z"],
+      vec![],
+    ] {
+      let parsed = AppCommand::try_parse_from(
+        ["glazewm", "command", "focus"]
+          .into_iter()
+          .chain(arguments.iter().copied()),
+      );
+      assert!(parsed.is_err(), "Accepted {arguments:?}: {parsed:?}");
+    }
+  }
 }
