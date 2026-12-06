@@ -13,6 +13,8 @@ pub struct NativeMonitorProperties {
   #[cfg(target_os = "windows")]
   pub device_path: Option<String>,
   pub device_name: String,
+  pub friendly_name: Option<String>,
+  pub is_primary: bool,
   pub working_area: Rect,
   pub bounds: Rect,
   pub dpi: u32,
@@ -33,6 +35,13 @@ impl NativeMonitorProperties {
       #[cfg(target_os = "windows")]
       device_path: display_device.device_path(),
       device_name: native_display.name()?,
+      friendly_name: native_display.friendly_name().unwrap_or_else(
+        |error| {
+          tracing::warn!(%error, "Failed to get monitor friendly name.");
+          None
+        },
+      ),
+      is_primary: native_display.is_primary()?,
       working_area: native_display.working_area()?,
       bounds: native_display.bounds()?,
       dpi: native_display.dpi()?,

@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::Context;
 use uuid::Uuid;
-use wm_common::{ContainerDto, MonitorDto};
+use wm_common::{ContainerDto, MonitorBinding, MonitorDto};
 use wm_platform::{Display, Rect};
 
 use crate::{
@@ -31,6 +31,30 @@ struct MonitorInner {
 }
 
 impl Monitor {
+  /// Resolves a binding against monitors ordered from left to right.
+  pub fn resolve_binding(
+    binding: &MonitorBinding,
+    monitors: &[Self],
+  ) -> Option<Self> {
+    let properties = monitors
+      .iter()
+      .map(Self::native_properties)
+      .collect::<Vec<_>>();
+    let candidates = properties
+      .iter()
+      .map(|properties| {
+        (
+          properties.friendly_name.as_deref().unwrap_or(""),
+          properties.is_primary,
+        )
+      })
+      .collect::<Vec<_>>();
+    binding
+      .resolve(&candidates)
+      .and_then(|index| monitors.get(index))
+      .cloned()
+  }
+
   pub fn new(
     native_display: Display,
     native_properties: NativeMonitorProperties,
@@ -122,6 +146,8 @@ impl Monitor {
       #[cfg(not(target_os = "windows"))]
       handle: None,
       device_name: self.native_properties().device_name,
+      friendly_name: self.native_properties().friendly_name,
+      is_primary: self.native_properties().is_primary,
       #[cfg(target_os = "windows")]
       device_path: self.native_properties().device_path,
       #[cfg(not(target_os = "windows"))]

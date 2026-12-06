@@ -1,7 +1,14 @@
 use windows::{
-  core::PCWSTR,
+  core::{HRESULT, PCWSTR},
   Win32::{
-    Foundation::{BOOL, LPARAM, POINT, RECT},
+    Devices::Display::{
+      DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+      QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+      DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO,
+      DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+      QDC_ONLY_ACTIVE_PATHS,
+    },
+    Foundation::{BOOL, ERROR_INSUFFICIENT_BUFFER, LPARAM, POINT, RECT},
     Graphics::Gdi::{
       EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW,
       GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, DEVMODEW,
@@ -48,6 +55,90 @@ impl Display {
       String::from_utf16_lossy(&self.monitor_info_ex()?.szDevice)
         .trim_end_matches('\0')
         .to_string(),
+    )
+  }
+
+  /// Implements [`Display::friendly_name`].
+  pub(crate) fn friendly_name(&self) -> crate::Result<Option<String>> {
+    let Some(device_path) = self.main_device()?.inner.device_path else {
+      return Ok(None);
+    };
+
+    for _ in 0..3 {
+      let mut path_count = 0;
+      let mut mode_count = 0;
+      // SAFETY: Both output pointers refer to initialized writable counts.
+      unsafe {
+        GetDisplayConfigBufferSizes(
+          QDC_ONLY_ACTIVE_PATHS,
+          &raw mut path_count,
+          &raw mut mode_count,
+        )?;
+      }
+      let mut paths =
+        vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+      let mut modes =
+        vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+      // SAFETY: Arrays have the capacities specified by the input counts.
+      let result = unsafe {
+        QueryDisplayConfig(
+          QDC_ONLY_ACTIVE_PATHS,
+          &raw mut path_count,
+          paths.as_mut_ptr(),
+          &raw mut mode_count,
+          modes.as_mut_ptr(),
+          None,
+        )
+      };
+      match result {
+        Err(error)
+          if error.code()
+            == HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) =>
+        {
+          continue
+        }
+        result => result?,
+      }
+
+      for path in paths.iter().take(path_count as usize) {
+        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+          header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: u32::try_from(std::mem::size_of::<
+              DISPLAYCONFIG_TARGET_DEVICE_NAME,
+            >())
+            .map_err(|_| crate::Error::DisplayDeviceNotFound)?,
+            adapterId: path.targetInfo.adapterId,
+            id: path.targetInfo.id,
+          },
+          ..Default::default()
+        };
+        // SAFETY: The header describes the enclosing writable target-name
+        // structure.
+        let status =
+          unsafe { DisplayConfigGetDeviceInfo(&raw mut target.header) };
+        if status != 0 {
+          continue;
+        }
+        let target_path =
+          String::from_utf16_lossy(&target.monitorDevicePath)
+            .trim_end_matches('\0')
+            .to_string();
+        if target_path.eq_ignore_ascii_case(&device_path) {
+          let name =
+            String::from_utf16_lossy(&target.monitorFriendlyDeviceName)
+              .trim_end_matches('\0')
+              .to_string();
+          return Ok((!name.is_empty()).then_some(name));
+        }
+      }
+      return Ok(None);
+    }
+    Err(
+      windows::core::Error::from(HRESULT::from_win32(
+        ERROR_INSUFFICIENT_BUFFER.0,
+      ))
+      .into(),
     )
   }
 

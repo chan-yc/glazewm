@@ -15,7 +15,7 @@ use crate::{
   commands::{
     container::set_focused_descendant,
     general::platform_sync,
-    monitor::{add_monitor, move_bounded_workspaces_to_new_monitor},
+    monitor::{add_monitor, reconcile_workspace_bindings},
     window::{manage_window, unmanage_window},
   },
   models::{
@@ -109,17 +109,16 @@ impl WmState {
     // Get the originally focused window when the WM was started.
     let focused_window = self.dispatcher.focused_window().ok();
 
-    // Create a monitor, and consequently a workspace, for each detected
-    // native monitor.
+    // Discover all monitors before resolving workspace preferences.
     for native_display in self.dispatcher.sorted_displays()? {
       if let Ok(native_properties) =
         NativeMonitorProperties::try_from(&native_display)
       {
-        let monitor =
-          add_monitor(native_display, native_properties, self)?;
-        move_bounded_workspaces_to_new_monitor(&monitor, self, config)?;
+        add_monitor(native_display, native_properties, self)?;
       }
     }
+
+    reconcile_workspace_bindings(self, config)?;
 
     // Manage windows in reverse z-order (bottom to top). This helps to
     // preserve the original stacking order.

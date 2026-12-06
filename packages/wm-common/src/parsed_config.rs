@@ -381,7 +381,7 @@ pub struct WorkspaceConfig {
   pub display_name: Option<String>,
 
   #[serde(default)]
-  pub bind_to_monitor: Option<u32>,
+  pub bind_to_monitor: Option<crate::MonitorBinding>,
 
   #[serde(default = "default_bool::<false>")]
   pub keep_alive: bool,

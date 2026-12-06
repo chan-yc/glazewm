@@ -35,11 +35,9 @@ pub fn activate_workspace(
     .or_else(|| {
       workspace_config
         .bind_to_monitor
-        .and_then(|index| {
-          state
-            .monitors()
-            .into_iter()
-            .find(|monitor| monitor.index() == index as usize)
+        .as_ref()
+        .and_then(|binding| {
+          Monitor::resolve_binding(binding, &state.monitors())
         })
         .or_else(|| {
           state
@@ -103,6 +101,7 @@ fn workspace_config(
         config.workspace_config_for_monitor(
           &target_monitor,
           &state.workspaces(),
+          &state.monitors(),
         )
       })
       .or_else(|| {
