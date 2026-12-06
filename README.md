@@ -134,7 +134,25 @@ focus is outside the stack, including a floating or fullscreen window.
 Windows on a workspace that is not displayed are left hidden. macOS has no
 public window z-order API, so those windows keep the system order.
 
-For a development instance, run `resources/scripts/test-accordion.ps1
+Use `join-with left|down|up|right` to group the focused tiled window with
+its nearest directional neighbor, searching through ancestor containers
+without crossing workspace boundaries. The neighbor may itself be a split;
+its contents and layout are preserved. Joining creates a new tiled group
+perpendicular to its parent and keeps focus unchanged. Floating windows
+are skipped, and a missing neighbor returns an error without changing the tree.
+
+For two stacked windows and one separate window, focus one of the pair:
+
+```powershell
+glazewm command join-with right
+glazewm command layout accordion
+```
+
+These commands can also be combined in a keybinding, for example
+`commands: ['join-with right', 'layout accordion']`. To move a window out
+of the group, use the existing directional move commands.
+
+For a development instance, run `resources/scripts/test-accordion.ps1`
 -WorkspaceId <id>` against a workspace containing exactly two direct tiled
 windows. This checks IPC geometry, cycling, and root targeting, then restores
 the original layout. It does not check z-order. Supply `-Padding` for the

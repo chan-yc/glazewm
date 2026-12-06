@@ -744,6 +744,13 @@ impl WindowManager {
       InvokeCommand::ToggleTilingLayout => {
         toggle_tiling_layout(subject_container, state)
       }
+      InvokeCommand::JoinWith { direction } => {
+        crate::commands::container::join_with(
+          subject_container,
+          direction,
+          state,
+        )
+      }
       InvokeCommand::Layout { root, layouts } => {
         apply_layout(subject_container, state, *root, layouts)
       }
