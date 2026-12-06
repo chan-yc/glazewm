@@ -59,6 +59,77 @@ scoop bucket add extras
 scoop install extras/glazewm
 ```
 
+## Accordion Stacks
+
+Directional focus can wrap within the current workspace:
+
+```shell
+glazewm command focus --direction down --wrap-around-workspace
+```
+
+This opt-in flag selects the opposite tiled edge when no neighbor exists,
+including in nested accordion groups, instead of crossing to another monitor.
+Without the flag, existing focus behavior is unchanged. The flag requires
+`--direction` and cannot be combined with other focus targets. Floating-window
+navigation is unchanged; tiled navigation skips floating windows. An empty
+workspace stays focused, and a lone tiled window wraps to itself.
+
+Accordion layouts overlap tiled windows, exposing the edges of neighboring
+windows. Horizontal accordions use left/right navigation; vertical accordions
+use up/down navigation. Focus and move use the existing directional commands.
+
+```powershell
+glazewm command layout accordion
+glazewm command layout h_accordion
+glazewm command layout v_accordion
+glazewm command layout tiles accordion
+glazewm command layout --root tiles accordion
+```
+
+`layout` changes the focused tiling window's parent container in place. Use
+`--root` to change the workspace instead, or `command --id <container-id>` to
+target a specific window, split, or workspace. Floating windows are rejected
+unless `--root` is supplied. Empty workspaces can also be targeted.
+
+Descriptions are `tiles`, `accordion`, `horizontal`, `vertical`, `h_tiles`,
+`v_tiles`, `h_accordion`, and `v_accordion`. With multiple descriptions, the
+first description that does not match the current layout is applied. An
+orientation-only description preserves the layout, and a layout-only
+description preserves orientation. Existing `set-tiling-layout` and
+`toggle-tiling-layout` commands are also available.
+
+```yaml
+general:
+  default_tiling_layout: 'tiles'
+gaps:
+  accordion_padding: '30px'
+keybindings:
+  - commands: ['layout tiles accordion']
+    bindings: ['alt+a']
+  - commands: ['layout horizontal vertical']
+    bindings: ['alt+shift+a']
+```
+
+The default applies when a workspace is activated; config reload does not
+replace the layout of an existing workspace. Padding follows `scale_with_dpi`
+and accepts the same length units as other gaps. Accordion children do not
+use `inner_gap`. Their stored tile proportions are preserved when switching
+layouts. Resizing skips accordion parents and selects the nearest tiled
+ancestor with the requested orientation; without one, resizing is a no-op.
+
+Nested stacks use the existing split tree. `toggle-tiling-direction` retains
+its existing split-creation behavior; use `layout horizontal` or `layout
+vertical` to change an existing stack's orientation without creating a split.
+Workspace and split IPC DTOs expose `tilingLayout`, and layout changes emit
+`tiling_layout_changed` events.
+
+For a development instance, run `resources/scripts/test-accordion.ps1
+-WorkspaceId <id>` against a workspace containing exactly two direct tiled
+windows. This checks IPC geometry, cycling, and root targeting, then restores
+the original layout. Supply `-Padding` for the effective pixel padding if it
+differs from 30. Native overlap, focus, and mixed-DPI behavior should also be
+checked on the desktop.
+
 ## Contributing
 
 Help fix something that annoys you, or add a feature you've been wanting for a long time! Contributions are very welcome.
@@ -256,6 +327,54 @@ workspaces:
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
 ```
+
+`bind_to_monitor` accepts a single selector or a non-empty ordered list:
+
+- A number: zero-based monitor index, left-to-right (top-to-bottom for ties).
+- `main`: the primary monitor selected in system settings.
+- `secondary`: the non-primary monitor, only when exactly two monitors exist.
+- Any other string: a case-insensitive regex against the monitor's friendly
+  name. Patterns match substrings unless anchored with `^` and `$`.
+
+```yaml
+workspaces:
+  - name: "1"
+    bind_to_monitor: main
+    keep_alive: true
+  - name: "Z"
+    bind_to_monitor: ['^DELL P2725D$', 'LG.*', main]
+    keep_alive: true
+  - name: "A"
+    bind_to_monitor: [2, 'LG.*', main]
+    keep_alive: true
+```
+
+Selectors are tried in list order; the first matching selector wins. If a
+pattern matches multiple monitors, the leftmost match wins. Identical monitor
+models may have identical names, so use numeric selectors when you need to
+distinguish them by position. A number in a list is an unconditional preference
+whenever that index exists, so place it after name patterns when it is intended
+only as a fallback.
+
+Run `glazewm list-monitors` for a readable list of monitor indices, primary
+status, friendly names, resolution, and position. It includes copyable
+`bind_to_monitor` values with escaped name patterns and warns when a name
+matches multiple displays. The command requires a running GlazeWM instance.
+For scripts, `glazewm query monitors` retains its JSON output, including
+`friendlyName` and `isPrimary`.
+On Windows, `deviceName` (such as `\\.\DISPLAY1`) remains the adapter name;
+regex selectors match only `friendlyName`. Some displays do not provide a
+friendly name and cannot match regex selectors. `built-in` and `external` are
+not special selectors. Invalid regexes and empty lists are configuration errors.
+
+Bindings are resolved on startup and workspace activation, and active bound
+workspaces are reassigned after config reloads or display changes. When nothing
+matches, activation falls back to the focused monitor; already-active workspaces
+are left where they are after normal disconnected-monitor recovery. Each monitor
+still needs a workspace, so keep enough workspace definitions for your displays.
+Manual workspace moves remain available; bindings are reapplied on the next
+reload or display change. The `update-workspace-config --bind-to-monitor` CLI
+option continues to accept a numeric index; use YAML for patterns and lists.
 
 ### Config: Window rules
 

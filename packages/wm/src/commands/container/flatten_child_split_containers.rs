@@ -1,7 +1,7 @@
 use super::flatten_split_container;
 use crate::{
   models::Container,
-  traits::{CommonGetters, TilingDirectionGetters},
+  traits::{CommonGetters, TilingDirectionGetters, TilingLayoutGetters},
 };
 
 /// Flattens any redundant split containers at the top-level of the given
@@ -28,8 +28,10 @@ pub fn flatten_child_split_containers(
       // Handle case where the parent is a split container and has a
       // single split container child.
       if let Some(split_child) = tiling_children[0].as_split() {
+        let direction = split_child.tiling_direction();
+        parent.set_tiling_layout(split_child.tiling_layout());
         flatten_split_container(split_child.clone())?;
-        parent.set_tiling_direction(parent.tiling_direction().inverse());
+        parent.set_tiling_direction(direction);
       }
     } else {
       let split_children = tiling_children
@@ -39,6 +41,7 @@ pub fn flatten_child_split_containers(
 
       for split_child in split_children.iter().filter(|split_child| {
         split_child.tiling_direction() == parent.tiling_direction()
+          && split_child.tiling_layout() == parent.tiling_layout()
       }) {
         // Additionally flatten redundant top-level split containers in
         // the child.
@@ -46,7 +49,11 @@ pub fn flatten_child_split_containers(
           if let Some(split_grandchild) =
             split_child.children()[0].as_split()
           {
-            flatten_split_container(split_grandchild.clone())?;
+            if split_grandchild.tiling_layout()
+              == split_child.tiling_layout()
+            {
+              flatten_split_container(split_grandchild.clone())?;
+            }
           }
         }
 
@@ -56,4 +63,56 @@ pub fn flatten_child_split_containers(
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::{TilingDirection, TilingLayout};
+
+  use super::*;
+  use crate::{
+    models::{SplitContainer, TilingWindow, Workspace},
+    traits::{CommonGetters, TilingDirectionGetters, TilingLayoutGetters},
+  };
+
+  /// Checks that flattening transfers an explicit accordion layout.
+  #[test]
+  fn flatten_preserves_accordion_layout() -> anyhow::Result<()> {
+    let split = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![TilingWindow::mock().call().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![split.into()])
+      .call();
+
+    flatten_child_split_containers(&workspace.clone().into())?;
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert!(workspace.children()[0].is_tiling_window());
+
+    Ok(())
+  }
+
+  /// Checks that flattening does not invert a matching orientation.
+  #[test]
+  fn accordion_flatten_preserves_matching_direction() -> anyhow::Result<()>
+  {
+    let split = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![TilingWindow::mock().call().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![split.into()])
+      .call();
+
+    flatten_child_split_containers(&workspace.clone().into())?;
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Horizontal);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    Ok(())
+  }
 }

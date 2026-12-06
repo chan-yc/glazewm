@@ -2,8 +2,8 @@ use anyhow::Context;
 #[cfg(target_os = "windows")]
 use wm_common::WindowEffectConfig;
 use wm_common::{
-  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, UniqueExt,
-  WindowState, WmEvent,
+  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, TilingLayout,
+  UniqueExt, WindowState, WmEvent,
 };
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
@@ -12,8 +12,10 @@ use wm_platform::{CornerStyle, OpacityValue};
 use wm_platform::{Rect, WindowZOrder};
 
 use crate::{
-  models::{Container, WindowContainer},
-  traits::{CommonGetters, PositionGetters, WindowGetters},
+  models::{Container, TilingContainer, WindowContainer},
+  traits::{
+    CommonGetters, PositionGetters, TilingLayoutGetters, WindowGetters,
+  },
   user_config::UserConfig,
   wm_state::WmState,
 };
@@ -24,6 +26,8 @@ pub fn platform_sync(
 ) -> anyhow::Result<()> {
   let focused_container =
     state.focused_container().context("No focused container.")?;
+
+  queue_accordion_redraws_on_focus(&focused_container, state);
 
   if state.pending_sync.needs_focus_update() {
     sync_focus(&focused_container, state)?;
@@ -76,6 +80,34 @@ pub fn platform_sync(
   state.pending_sync.clear();
 
   Ok(())
+}
+
+/// Queues accordion descendants whose bounds depend on focus order.
+fn queue_accordion_redraws_on_focus(
+  focused_container: &Container,
+  state: &mut WmState,
+) {
+  let mut workspaces = state.pending_sync.workspaces_to_reorder().clone();
+  if state.pending_sync.needs_focus_update() {
+    if let Some(workspace) = focused_container.workspace() {
+      workspaces.push(workspace);
+    }
+  }
+
+  let accordion_children = workspaces
+    .into_iter()
+    .unique_by(|workspace| workspace.id())
+    .flat_map(|workspace| workspace.self_and_descendants())
+    .filter_map(|container| container.as_direction_container().ok())
+    .filter(|container| {
+      container.tiling_layout() == TilingLayout::Accordion
+    })
+    .flat_map(|container| container.tiling_children().collect::<Vec<_>>())
+    .collect::<Vec<TilingContainer>>();
+
+  state
+    .pending_sync
+    .queue_containers_to_redraw(accordion_children);
 }
 
 fn sync_focus(
@@ -169,6 +201,32 @@ fn windows_to_bring_to_front(
   Ok(windows_to_bring_to_front)
 }
 
+/// Finds the preceding tiled window in the outermost accordion's focus
+/// order, independently of workspace focus.
+fn accordion_predecessor(
+  window: &WindowContainer,
+) -> Option<WindowContainer> {
+  let accordion = window
+    .ancestors()
+    .filter_map(|ancestor| ancestor.as_direction_container().ok())
+    .filter(|ancestor| ancestor.tiling_layout() == TilingLayout::Accordion)
+    .last()?;
+
+  let mut predecessor = None;
+  for descendant in accordion
+    .descendant_focus_order()
+    .filter_map(|descendant| descendant.as_window_container().ok())
+    .filter(|descendant| matches!(descendant.state(), WindowState::Tiling))
+  {
+    if descendant.id() == window.id() {
+      return predecessor;
+    }
+    predecessor = Some(descendant);
+  }
+
+  None
+}
+
 #[allow(clippy::too_many_lines)]
 fn redraw_containers(
   focused_container: &Container,
@@ -227,6 +285,11 @@ fn redraw_containers(
       }
       WindowState::Fullscreen(config) if config.shown_on_top => {
         WindowZOrder::TopMost
+      }
+      WindowState::Tiling
+        if let Some(predecessor) = accordion_predecessor(window) =>
+      {
+        WindowZOrder::AfterWindow(predecessor.native().id())
       }
       _ if should_bring_to_front => {
         let focused_descendant = workspace
@@ -616,4 +679,64 @@ fn apply_transparency_effect(
   };
 
   _ = window.native().set_transparency(transparency);
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{SplitContainer, TilingWindow, Workspace},
+  };
+
+  /// Keeps a background accordion ordered by its own focus history.
+  #[test]
+  fn accordion_z_order_follows_stack_focus() {
+    let left = TilingWindow::mock().call();
+    let editor = TilingWindow::mock().call();
+    let browser = TilingWindow::mock().call();
+    let nested = SplitContainer::mock()
+      .tiling_containers(vec![browser.clone().into()])
+      .call();
+    let stack = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![editor.clone().into(), nested.into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![left.clone().into(), stack.clone().into()])
+      .call();
+
+    for focused in [&editor, &left] {
+      set_focused_descendant(&focused.clone().into(), None);
+      assert_eq!(
+        workspace
+          .descendant_focus_order()
+          .next()
+          .map(|child| child.id()),
+        Some(focused.id())
+      );
+      assert!(accordion_predecessor(&left.clone().into()).is_none());
+      assert!(accordion_predecessor(&editor.clone().into()).is_none());
+      assert_eq!(
+        accordion_predecessor(&browser.clone().into())
+          .map(|window| window.id()),
+        Some(editor.id())
+      );
+    }
+
+    assert_eq!(
+      stack
+        .descendant_focus_order()
+        .next()
+        .map(|child| child.id()),
+      Some(editor.id())
+    );
+
+    set_focused_descendant(&browser.clone().into(), None);
+    assert!(accordion_predecessor(&browser.clone().into()).is_none());
+    assert_eq!(
+      accordion_predecessor(&editor.into()).map(|window| window.id()),
+      Some(browser.id())
+    );
+  }
 }

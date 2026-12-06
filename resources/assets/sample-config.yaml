@@ -1,4 +1,7 @@
 general:
+  # Layout used for newly activated workspaces.
+  default_tiling_layout: 'tiles'
+
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
   # Example: The below command launches Zebar.
@@ -46,6 +49,9 @@ gaps:
 
   # Gap between adjacent windows.
   inner_gap: '20px'
+
+  # Visible edge of adjacent windows in an accordion layout.
+  accordion_padding: '30px'
 
   # Gap between windows and the screen edge.
   outer_gap:
