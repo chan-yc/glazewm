@@ -9,6 +9,24 @@ use wm_platform::DispatcherExtWindows;
 
 use crate::wm_state::WmState;
 
+/// Joins shell arguments after quote-aware splitting.
+///
+/// Arguments that contain whitespace are quoted again. `parse_command`
+/// uses those quotes to find a program path that contains spaces.
+pub fn join_shell_command(args: &[String]) -> String {
+  args
+    .iter()
+    .map(|arg| {
+      if arg.contains(char::is_whitespace) {
+        format!("\"{arg}\"")
+      } else {
+        arg.clone()
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub fn shell_exec(
   command: &str,
   // LINT: `hide_window` is only used on Windows.
@@ -113,19 +131,8 @@ fn parse_command(
 
   // If the command starts with double quotes, then the program name/path
   // is wrapped in double quotes (e.g. `"C:\path\to\app.exe" --flag`).
-  if expanded_command.starts_with('"') {
-    // Find the closing double quote.
-    let (closing_index, _) =
-      expanded_command.match_indices('"').nth(2).ok_or_else(|| {
-        anyhow::anyhow!(
-          "Shell exec failed for '{command}': command doesn't have an ending `\"`."
-        )
-      })?;
-
-    return Ok((
-      expanded_command[1..closing_index].to_string(),
-      expanded_command[closing_index + 1..].trim().to_string(),
-    ));
+  if let Some((program, args)) = quoted_program(&expanded_command)? {
+    return Ok((program, args));
   }
 
   // The first part is the program name if it doesn't contain a slash or
@@ -154,4 +161,46 @@ fn parse_command(
   anyhow::bail!(
     "Shell exec failed for '{command}': program path is not valid."
   )
+}
+
+/// Splits a command whose program path is wrapped in double quotes.
+///
+/// The second quote closes the path. Returns `None` when the command
+/// does not start with a quote.
+fn quoted_program(
+  command: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+  if !command.starts_with('"') {
+    return Ok(None);
+  }
+
+  let Some((closing_index, _)) = command.match_indices('"').nth(1) else {
+    anyhow::bail!(
+      "Shell exec failed for '{command}': command doesn't have an ending `\"`."
+    );
+  };
+
+  Ok(Some((
+    command[1..closing_index].to_string(),
+    command[closing_index + 1..].trim().to_string(),
+  )))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Quotes a program path that contains spaces after argument splitting.
+  #[test]
+  fn quoted_program_path_is_restored() -> anyhow::Result<()> {
+    let joined = join_shell_command(&[
+      r"C:\Program Files\Git\git-bash.exe".to_string(),
+      "--cd=foo".to_string(),
+    ]);
+    assert_eq!(joined, r#""C:\Program Files\Git\git-bash.exe" --cd=foo"#);
+    let (program, args) = quoted_program(&joined)?.expect("No quotes.");
+    assert_eq!(program, r"C:\Program Files\Git\git-bash.exe");
+    assert_eq!(args, "--cd=foo");
+    Ok(())
+  }
 }

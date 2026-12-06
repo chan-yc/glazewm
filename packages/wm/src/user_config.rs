@@ -83,7 +83,7 @@ impl UserConfig {
       config_path.parent().context("Invalid config path.")?;
 
     fs::create_dir_all(parent_dir).with_context(|| {
-      format!("Unable to create directory {}.", &config_path.display())
+      format!("Unable to create directory {}.", config_path.display())
     })?;
 
     fs::write(config_path, SAMPLE_CONFIG).with_context(|| {
@@ -304,6 +304,7 @@ impl UserConfig {
     &self,
     monitor: &Monitor,
     active_workspaces: &[Workspace],
+    monitors: &[Monitor],
   ) -> Option<&WorkspaceConfig> {
     let inactive_configs =
       self.inactive_workspace_configs(active_workspaces);
@@ -312,9 +313,8 @@ impl UserConfig {
       config
         .bind_to_monitor
         .as_ref()
-        .is_some_and(|monitor_index| {
-          monitor.index() == *monitor_index as usize
-        })
+        .and_then(|binding| Monitor::resolve_binding(binding, monitors))
+        .is_some_and(|target| target.id() == monitor.id())
     })
   }
 
@@ -376,5 +376,289 @@ impl UserConfig {
         true
       }
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_platform::Rect;
+
+  use super::*;
+  use crate::{
+    commands::{
+      container::attach_container,
+      monitor::{
+        move_workspace_to_monitor, reconcile_workspace_bindings,
+        sort_monitors,
+      },
+      workspace::activate_workspace,
+    },
+    models::NativeMonitorProperties,
+    test_utils::mock_wm_state,
+  };
+
+  /// Follows monitor identity through reordering, fallback, and return.
+  #[test]
+  #[allow(clippy::too_many_lines)]
+  fn monitor_bindings_follow_preferences() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let mut config = UserConfig {
+      path: PathBuf::new(),
+      value: serde_yaml::from_str(SAMPLE_CONFIG)?,
+      value_str: String::new(),
+      window_rules_by_event: HashMap::new(),
+    };
+    config.value.workspaces = serde_yaml::from_str(
+      "- name: laptop\n  bind_to_monitor: main\n  keep_alive: true\n\
+       - name: external\n  bind_to_monitor: [office, home, main]\n  keep_alive: true\n\
+       - name: spare\n\
+       - name: spare2\n\
+       - name: spare3\n\
+       - name: inactive\n  bind_to_monitor: [office, home, main]\n",
+    )?;
+    let laptop = Monitor::mock().call();
+    laptop.set_native_properties(
+      NativeMonitorProperties::mock()
+        .friendly_name("Laptop".into())
+        .is_primary(true)
+        .call(),
+    );
+    let external = Monitor::mock().call();
+    external.set_native_properties(
+      NativeMonitorProperties::mock()
+        .friendly_name("Office Dell".into())
+        .bounds(Rect::from_xy(1680, 0, 1680, 1050))
+        .call(),
+    );
+    for monitor in [&laptop, &external] {
+      attach_container(
+        &monitor.clone().into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    reconcile_workspace_bindings(&mut state, &config)?;
+    let workspace = state
+      .workspace_by_name("external")
+      .context("Missing external workspace.")?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      external.id()
+    );
+    activate_workspace(Some("inactive"), None, &mut state, &config)?;
+    assert_eq!(
+      state
+        .workspace_by_name("inactive")
+        .context("Missing workspace.")?
+        .monitor()
+        .context("No monitor.")?
+        .id(),
+      external.id()
+    );
+
+    let mut properties = external.native_properties();
+    properties.bounds = Rect::from_xy(-1680, 0, 1680, 1050);
+    properties.friendly_name = Some("Home LG".into());
+    external.set_native_properties(properties);
+    sort_monitors(&state.root_container)?;
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      external.id()
+    );
+    assert_eq!(
+      state
+        .workspace_by_name("laptop")
+        .context("Missing laptop workspace.")?
+        .monitor()
+        .context("No monitor.")?
+        .id(),
+      laptop.id()
+    );
+
+    let mut properties = external.native_properties();
+    properties.friendly_name = None;
+    external.set_native_properties(properties.clone());
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      external.id()
+    );
+    properties.friendly_name = Some("Other".into());
+    external.set_native_properties(properties.clone());
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      laptop.id()
+    );
+
+    properties.friendly_name = Some("Office Dell".into());
+    external.set_native_properties(properties);
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      external.id()
+    );
+
+    config.value.workspaces[1].bind_to_monitor =
+      Some(serde_yaml::from_str("main")?);
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
+      laptop.id()
+    );
+    Ok(())
+  }
+
+  /// Swaps the only workspaces without requiring a temporary replacement.
+  #[test]
+  fn monitor_bindings_swap_without_spare_workspaces() -> anyhow::Result<()>
+  {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let mut config = UserConfig {
+      path: PathBuf::new(),
+      value: serde_yaml::from_str(SAMPLE_CONFIG)?,
+      value_str: String::new(),
+      window_rules_by_event: HashMap::new(),
+    };
+    config.value.workspaces = serde_yaml::from_str(
+      "- name: first\n  bind_to_monitor: 0\n  keep_alive: true\n\
+       - name: second\n  bind_to_monitor: 1\n  keep_alive: true\n",
+    )?;
+    let first = Monitor::mock().call();
+    let second = Monitor::mock().call();
+    for monitor in [&first, &second] {
+      attach_container(
+        &monitor.clone().into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    reconcile_workspace_bindings(&mut state, &config)?;
+    config.value.workspaces[0].bind_to_monitor =
+      Some(serde_yaml::from_str("1")?);
+    config.value.workspaces[1].bind_to_monitor =
+      Some(serde_yaml::from_str("0")?);
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(first.workspaces()[0].config().name, "second");
+    assert_eq!(second.workspaces()[0].config().name, "first");
+    assert_eq!(first.child_count(), 1);
+    assert_eq!(second.child_count(), 1);
+    Ok(())
+  }
+
+  /// Keeps the focused monitor when a displayed workspace moves.
+  #[test]
+  fn move_keeps_root_focus_and_redraws_previous_workspace(
+  ) -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config = UserConfig {
+      path: PathBuf::new(),
+      value: serde_yaml::from_str(SAMPLE_CONFIG)?,
+      value_str: String::new(),
+      window_rules_by_event: HashMap::new(),
+    };
+    let focused_monitor = Monitor::mock().call();
+    let other_monitor = Monitor::mock().call();
+    for monitor in [&focused_monitor, &other_monitor] {
+      attach_container(
+        &monitor.clone().into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    let home = Workspace::mock().name("home".to_string()).call();
+    let away = Workspace::mock().name("away".to_string()).call();
+    let background =
+      Workspace::mock().name("background".to_string()).call();
+    attach_container(
+      &home.clone().into(),
+      &focused_monitor.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &away.clone().into(),
+      &other_monitor.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &background.clone().into(),
+      &other_monitor.clone().into(),
+      None,
+    )?;
+
+    move_workspace_to_monitor(
+      &background,
+      &focused_monitor,
+      false,
+      &mut state,
+      &config,
+    )?;
+    assert_eq!(
+      state
+        .root_container
+        .borrow_child_focus_order()
+        .front()
+        .copied(),
+      Some(focused_monitor.id())
+    );
+    assert_eq!(
+      focused_monitor
+        .displayed_workspace()
+        .map(|workspace| workspace.id()),
+      Some(home.id())
+    );
+
+    state.pending_sync.clear();
+    move_workspace_to_monitor(
+      &home,
+      &other_monitor,
+      true,
+      &mut state,
+      &config,
+    )?;
+    assert_eq!(
+      state
+        .root_container
+        .borrow_child_focus_order()
+        .front()
+        .copied(),
+      Some(focused_monitor.id())
+    );
+    assert_eq!(
+      other_monitor
+        .displayed_workspace()
+        .map(|workspace| workspace.id()),
+      Some(home.id())
+    );
+    assert!(state
+      .pending_sync
+      .containers_to_redraw()
+      .contains_key(&away.id()));
+    Ok(())
+  }
+
+  /// Accepts old numeric YAML and rejects invalid patterns before use.
+  #[test]
+  fn monitor_binding_yaml_validation() -> anyhow::Result<()> {
+    let workspace: WorkspaceConfig =
+      serde_yaml::from_str("name: legacy\nbind_to_monitor: 0")?;
+    assert_eq!(
+      workspace
+        .bind_to_monitor
+        .context("Missing binding.")?
+        .resolve(&[(Some("Laptop"), true)]),
+      Some(0)
+    );
+    for binding in ["[]", "'['", "[main, '[']", "-1", "[[0]]"] {
+      assert!(
+        serde_yaml::from_str::<WorkspaceConfig>(&format!(
+          "name: invalid\nbind_to_monitor: {binding}"
+        ))
+        .is_err(),
+        "{binding}"
+      );
+    }
+    Ok(())
   }
 }

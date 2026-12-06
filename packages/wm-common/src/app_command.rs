@@ -34,6 +34,11 @@ pub enum AppCommand {
     command: QueryCommand,
   },
 
+  /// Lists monitors with readable names and workspace binding selectors.
+  ///
+  /// Requires an already running instance of the window manager.
+  ListMonitors,
+
   /// Invokes a window manager command.
   ///
   /// Requires an already running instance of the window manager.
@@ -262,6 +267,102 @@ pub enum InvokeCommand {
   WmTogglePause,
 }
 
+/// Splits a command into arguments, keeping quoted text together.
+///
+/// A backslash outside quotes is literal, so Windows paths stay intact.
+/// Inside double quotes, a backslash escapes only `"` and `\`. Single
+/// quotes are literal. Returns an error when a quote is not closed.
+pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
+  let mut args = Vec::new();
+  let mut current = String::new();
+  let mut chars = input.chars();
+  let mut in_token = false;
+  let mut quote = None;
+
+  while let Some(ch) = chars.next() {
+    match quote {
+      Some('\'') => {
+        if ch == '\'' {
+          quote = None;
+        } else {
+          current.push(ch);
+        }
+        in_token = true;
+      }
+      Some('"') => {
+        if ch == '\\' {
+          match chars.next() {
+            Some(escaped @ ('"' | '\\')) => current.push(escaped),
+            Some(next) => {
+              current.push('\\');
+              current.push(next);
+            }
+            None => current.push('\\'),
+          }
+        } else if ch == '"' {
+          quote = None;
+        } else {
+          current.push(ch);
+        }
+        in_token = true;
+      }
+      Some(_) => anyhow::bail!("Unclosed quote in command."),
+      None => {
+        if ch.is_whitespace() {
+          if in_token {
+            args.push(std::mem::take(&mut current));
+            in_token = false;
+          }
+        } else if ch == '"' || ch == '\'' {
+          quote = Some(ch);
+          in_token = true;
+        } else {
+          current.push(ch);
+          in_token = true;
+        }
+      }
+    }
+  }
+
+  if quote.is_some() {
+    anyhow::bail!("Unclosed quote in command.");
+  }
+  if in_token {
+    args.push(current);
+  }
+  Ok(args)
+}
+
+/// Joins arguments so [`split_command_line`] returns the same list.
+///
+/// Arguments that contain whitespace or quotes are wrapped in double
+/// quotes. Backslashes and quotes inside that wrapping are escaped.
+#[must_use]
+pub fn join_command_line(args: &[String]) -> String {
+  args
+    .iter()
+    .map(|arg| {
+      if arg.is_empty()
+        || arg.contains(char::is_whitespace)
+        || arg.contains(['"', '\''])
+      {
+        let mut quoted = String::from("\"");
+        for ch in arg.chars() {
+          if ch == '\\' || ch == '"' {
+            quoted.push('\\');
+          }
+          quoted.push(ch);
+        }
+        quoted.push('"');
+        quoted
+      } else {
+        arg.clone()
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 impl<'de> Deserialize<'de> for InvokeCommand {
   fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
   where
@@ -271,7 +372,9 @@ impl<'de> Deserialize<'de> for InvokeCommand {
     // the binary name/path. When deserializing commands from the user
     // config, we therefore have to prepend an additional empty argument.
     let unparsed = String::deserialize(deserializer)?;
-    let unparsed_split = iter::once("").chain(unparsed.split_whitespace());
+    let unparsed_split = iter::once(String::new()).chain(
+      split_command_line(&unparsed).map_err(serde::de::Error::custom)?,
+    );
 
     InvokeCommand::try_parse_from(unparsed_split).map_err(|err| {
       // Format the error message and remove the "error: " prefix.
@@ -426,9 +529,95 @@ pub struct InvokeUpdateWorkspaceConfig {
   #[clap(long, allow_hyphen_values = true)]
   pub display_name: Option<String>,
 
+  /// YAML monitor selector: `0`, `main`, `secondary`, or `[office,
+  /// main]`.
   #[clap(long)]
-  pub bind_to_monitor: Option<u32>,
+  pub bind_to_monitor: Option<String>,
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Keeps a monitor-selector list as one argument.
+  #[test]
+  fn quoted_binding_reaches_the_parser() -> anyhow::Result<()> {
+    for command in [
+      "update-workspace-config --bind-to-monitor \"[office, main]\"",
+      "update-workspace-config --bind-to-monitor '[office, main]'",
+    ] {
+      let parsed = InvokeCommand::try_parse_from(
+        iter::once(String::new()).chain(split_command_line(command)?),
+      )?;
+      match parsed {
+        InvokeCommand::UpdateWorkspaceConfig { new_config, .. } => {
+          assert_eq!(
+            new_config.bind_to_monitor.as_deref(),
+            Some("[office, main]")
+          );
+        }
+        other => panic!("unexpected command: {other:?}"),
+      }
+    }
+
+    let from_config: InvokeCommand =
+      serde_json::from_value(serde_json::json!(
+        "update-workspace-config --bind-to-monitor \"[office, main]\""
+      ))?;
+    match from_config {
+      InvokeCommand::UpdateWorkspaceConfig { new_config, .. } => {
+        assert_eq!(
+          new_config.bind_to_monitor.as_deref(),
+          Some("[office, main]")
+        );
+      }
+      other => panic!("unexpected command: {other:?}"),
+    }
+
+    assert_eq!(
+      split_command_line(r"shell-exec C:\Windows\notepad.exe")?,
+      vec![
+        "shell-exec".to_string(),
+        r"C:\Windows\notepad.exe".to_string()
+      ]
+    );
+    assert_eq!(
+      split_command_line(r#""C:\Program Files\Git\git-bash.exe""#)?,
+      vec![r"C:\Program Files\Git\git-bash.exe".to_string()]
+    );
+    let argv = vec![
+      "update-workspace-config".to_string(),
+      "--bind-to-monitor".to_string(),
+      "[office, main]".to_string(),
+    ];
+    assert_eq!(split_command_line(&join_command_line(&argv))?, argv);
+    let path = vec![r"C:\Program Files\Git\git-bash.exe".to_string()];
+    assert_eq!(split_command_line(&join_command_line(&path))?, path);
+    assert!(split_command_line("focus --direction \"left").is_err());
+    let focus = InvokeCommand::try_parse_from(
+      iter::once(String::new())
+        .chain(split_command_line("focus --direction left")?),
+    )?;
+    assert_eq!(
+      focus,
+      InvokeCommand::Focus(InvokeFocusCommand {
+        direction: Some(wm_platform::Direction::Left),
+        container_id: None,
+        workspace_in_direction: None,
+        workspace: None,
+        monitor: None,
+        next_active_workspace: false,
+        prev_active_workspace: false,
+        next_workspace: false,
+        prev_workspace: false,
+        next_active_workspace_on_monitor: false,
+        prev_active_workspace_on_monitor: false,
+        recent_workspace: false,
+      })
+    );
+    Ok(())
+  }
 }

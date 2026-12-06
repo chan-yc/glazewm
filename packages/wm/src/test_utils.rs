@@ -28,6 +28,18 @@ pub const MOCK_SCALE_FACTOR: f32 = 1.0;
 pub const MOCK_WINDOW_WIDTH: i32 = 300;
 pub const MOCK_WINDOW_HEIGHT: i32 = 200;
 
+/// Creates an empty WM state while retaining its event-loop lifetime.
+pub fn mock_wm_state(
+) -> anyhow::Result<(wm_platform::EventLoop, crate::wm_state::WmState)> {
+  let (event_loop, dispatcher) = wm_platform::EventLoop::new()?;
+  let (event_tx, _) = tokio::sync::mpsc::unbounded_channel();
+  let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+  Ok((
+    event_loop,
+    crate::wm_state::WmState::new(dispatcher, event_tx, exit_tx),
+  ))
+}
+
 pub fn mock_bounds() -> Rect {
   Rect::from_xy(0, 0, MOCK_MONITOR_WIDTH, MOCK_MONITOR_HEIGHT)
 }
@@ -85,6 +97,8 @@ impl NativeMonitorProperties {
   #[builder]
   pub fn mock(
     #[builder(default = String::new())] device_name: String,
+    friendly_name: Option<String>,
+    #[builder(default = false)] is_primary: bool,
     #[builder(default = mock_bounds())] bounds: Rect,
     #[builder(default = mock_working_area())] working_area: Rect,
     #[builder(default = MOCK_DPI)] dpi: u32,
@@ -92,6 +106,8 @@ impl NativeMonitorProperties {
   ) -> Self {
     Self {
       device_name,
+      friendly_name,
+      is_primary,
       bounds,
       working_area,
       dpi,

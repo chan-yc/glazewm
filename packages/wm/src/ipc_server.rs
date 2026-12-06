@@ -139,9 +139,12 @@ impl IpcServer {
     wm: &mut WindowManager,
     config: &mut UserConfig,
   ) -> anyhow::Result<()> {
-    let app_command = AppCommand::try_parse_from(
-      iter::once("").chain(message.split_whitespace()),
-    );
+    let app_command = wm_common::split_command_line(&message)
+      .map_err(anyhow::Error::msg)
+      .and_then(|args| {
+        AppCommand::try_parse_from(iter::once(String::new()).chain(args))
+          .map_err(anyhow::Error::msg)
+      });
 
     let response_data =
       app_command
@@ -314,7 +317,9 @@ impl IpcServer {
 
         ClientResponseData::EventUnsubscribe
       }
-      AppCommand::Start { .. } => bail!("Unsupported IPC command."),
+      AppCommand::Start { .. } | AppCommand::ListMonitors => {
+        bail!("Unsupported IPC command.")
+      }
     };
 
     Ok(response_data)

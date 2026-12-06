@@ -5,7 +5,9 @@ use wm_platform::Display;
 
 use crate::{
   commands::{
-    container::{attach_container, move_container_within_tree},
+    container::{
+      attach_container, move_container_within_tree, set_focused_descendant,
+    },
     workspace::{activate_workspace, sort_workspaces},
   },
   models::{Monitor, NativeMonitorProperties, Workspace},
@@ -39,31 +41,48 @@ pub fn add_monitor(
   Ok(monitor)
 }
 
-pub fn move_bounded_workspaces_to_new_monitor(
-  monitor: &Monitor,
+/// Reconciles workspace preferences against the complete monitor topology.
+pub fn reconcile_workspace_bindings(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  let bound_workspace_configs = config
-    .value
-    .workspaces
+  let monitors = state.monitors();
+  // An earlier move can take the displayed slot. Remember who was on
+  // screen before any move, so each of those workspaces is shown again
+  // on its destination. A later config entry wins when two share one.
+  let displayed_before = monitors
     .iter()
-    .filter(|config| {
-      config.bind_to_monitor.is_some_and(|monitor_index| {
-        monitor.index() == monitor_index as usize
-      })
-    })
+    .filter_map(Monitor::displayed_workspace)
+    .map(|workspace| workspace.id())
     .collect::<Vec<_>>();
-
-  for workspace_config in bound_workspace_configs {
+  for workspace_config in &config.value.workspaces {
+    let Some(monitor) = workspace_config
+      .bind_to_monitor
+      .as_ref()
+      .and_then(|binding| Monitor::resolve_binding(binding, &monitors))
+    else {
+      continue;
+    };
     let existing_workspace =
       state.workspace_by_name(&workspace_config.name);
 
     if let Some(existing_workspace) = existing_workspace {
-      // Move workspaces that should be bound to the newly added monitor.
+      if existing_workspace
+        .monitor()
+        .is_some_and(|parent| parent.id() == monitor.id())
+      {
+        // A later config entry that was already visible must reclaim the
+        // screen after an earlier move hid it. Skipping the move is not
+        // enough.
+        if displayed_before.contains(&existing_workspace.id()) {
+          show_previously_displayed(&existing_workspace, &monitor, state);
+        }
+        continue;
+      }
       move_workspace_to_monitor(
         &existing_workspace,
-        monitor,
+        &monitor,
+        displayed_before.contains(&existing_workspace.id()),
         state,
         config,
       )?;
@@ -78,25 +97,75 @@ pub fn move_bounded_workspaces_to_new_monitor(
     }
   }
 
-  // Make sure the monitor has at least one workspace. This will
-  // automatically prioritize bound workspace configs and fall back to the
-  // first available one if needed.
-  if monitor.child_count() == 0 {
-    activate_workspace(None, Some(monitor.clone()), state, config)?;
+  // Fill empty monitors only after all moves, including swaps, are done.
+  // A missing unbound workspace must not skip redraw of the monitors that
+  // already moved.
+  for monitor in monitors {
+    if monitor.child_count() == 0 {
+      if let Err(error) =
+        activate_workspace(None, Some(monitor), state, config)
+      {
+        tracing::warn!(
+          %error,
+          "Failed to assign a workspace to an empty monitor."
+        );
+      }
+    }
   }
 
   Ok(())
 }
 
+/// Shows `workspace` on `monitor` without moving it or the root focus.
+///
+/// The workspace that was on screen is queued for redraw so its windows
+/// are hidden. Does nothing when `workspace` is already displayed.
+fn show_previously_displayed(
+  workspace: &Workspace,
+  monitor: &Monitor,
+  state: &mut WmState,
+) {
+  let previous = monitor.displayed_workspace();
+  if previous
+    .as_ref()
+    .is_some_and(|shown| shown.id() == workspace.id())
+  {
+    return;
+  }
+
+  let focused = workspace.clone().into();
+  set_focused_descendant(&focused, Some(&focused));
+  state
+    .pending_sync
+    .queue_container_to_redraw(workspace.clone());
+  if let Some(previous) = previous {
+    state.pending_sync.queue_container_to_redraw(previous);
+  }
+}
+
 // TODO: Move to its own file once `swap-workspace` PR is merged.
 // Ref: https://github.com/glzr-io/glazewm/pull/980.
+/// Moves a workspace onto `target_monitor`.
+///
+/// `move_container_within_tree` can focus the destination monitor when
+/// the origin is earlier in the root focus order. That order is restored
+/// afterwards. `was_displayed` must be the workspace's state before this
+/// reconciliation pass, not after an earlier move in the same pass. When
+/// it is true, the workspace becomes the one shown on the destination.
+/// Otherwise the destination's displayed workspace stays unchanged. The
+/// workspace that loses the screen is queued for redraw. Empty-monitor
+/// recovery is left to the caller.
 pub fn move_workspace_to_monitor(
   workspace: &Workspace,
   target_monitor: &Monitor,
+  was_displayed: bool,
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let origin_monitor = workspace.monitor().context("No monitor.")?;
+  let previous_displayed = target_monitor.displayed_workspace();
+  let root_focus_order =
+    state.root_container.borrow_child_focus_order().clone();
 
   move_container_within_tree(
     &workspace.clone().into(),
@@ -104,6 +173,8 @@ pub fn move_workspace_to_monitor(
     target_monitor.child_count(),
     state,
   )?;
+
+  *state.root_container.borrow_child_focus_order_mut() = root_focus_order;
 
   let windows = workspace
     .descendants()
@@ -119,29 +190,35 @@ pub fn move_workspace_to_monitor(
     );
   }
 
-  // Get currently displayed workspace on the target monitor.
-  let displayed_workspace = target_monitor
-    .displayed_workspace()
-    .context("No displayed workspace.")?;
+  // The end ancestor is the workspace, so the root order restored above
+  // is left alone.
+  if was_displayed {
+    let focused = workspace.clone().into();
+    set_focused_descendant(&focused, Some(&focused));
+  } else if let Some(previous_displayed) = &previous_displayed {
+    if previous_displayed.id() != workspace.id() {
+      let focused = previous_displayed.clone().into();
+      set_focused_descendant(&focused, Some(&focused));
+    }
+  }
 
   state
     .pending_sync
-    .queue_container_to_redraw(workspace.clone())
-    .queue_container_to_redraw(displayed_workspace);
+    .queue_container_to_redraw(workspace.clone());
+  if was_displayed {
+    if let Some(previous_displayed) = previous_displayed {
+      if previous_displayed.id() != workspace.id() {
+        state
+          .pending_sync
+          .queue_container_to_redraw(previous_displayed);
+      }
+    }
+  }
 
-  match origin_monitor.child_count() {
-    0 => {
-      // Prevent origin monitor from having no workspaces.
-      activate_workspace(None, Some(origin_monitor), state, config)?;
-    }
-    _ => {
-      // Redraw the workspace on the origin monitor.
-      state.pending_sync.queue_container_to_redraw(
-        origin_monitor
-          .displayed_workspace()
-          .context("No displayed workspace.")?,
-      );
-    }
+  if let Some(displayed_workspace) = origin_monitor.displayed_workspace() {
+    state
+      .pending_sync
+      .queue_container_to_redraw(displayed_workspace);
   }
 
   sort_workspaces(target_monitor, config)?;

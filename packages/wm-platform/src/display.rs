@@ -128,6 +128,18 @@ impl Display {
     self.inner.is_primary()
   }
 
+  /// Gets the human-readable monitor name, when available.
+  pub fn friendly_name(&self) -> crate::Result<Option<String>> {
+    #[cfg(target_os = "windows")]
+    {
+      self.inner.friendly_name()
+    }
+    #[cfg(target_os = "macos")]
+    {
+      self.name().map(Some)
+    }
+  }
+
   /// Gets the display devices for this display.
   ///
   /// A single display can be associated with multiple display devices. For
@@ -304,6 +316,32 @@ impl DisplayDevice {
 mod tests {
   use super::*;
   use crate::EventLoop;
+
+  /// Reads native names without changing display or window state.
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn test_friendly_monitor_names() -> Result<(), String> {
+    let (_event_loop, dispatcher) =
+      EventLoop::new().map_err(|error| error.to_string())?;
+    let displays = dispatcher
+      .sorted_displays()
+      .map_err(|error| error.to_string())?;
+    assert!(!displays.is_empty());
+    for display in displays {
+      let name =
+        display.friendly_name().map_err(|error| error.to_string())?;
+      println!(
+        "{}: friendly_name={name:?}, primary={}",
+        display.name().map_err(|error| error.to_string())?,
+        display.is_primary().map_err(|error| error.to_string())?
+      );
+      // `None` is a display with no friendly name, or a path that did not
+      // match. Reconciliation treats that as unknown and does not fall
+      // through to another selector.
+      assert!(name.as_ref().is_none_or(|name| !name.is_empty()));
+    }
+    Ok(())
+  }
 
   #[test]
   fn test_nearest_display() {

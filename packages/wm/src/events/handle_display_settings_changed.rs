@@ -3,7 +3,7 @@ use wm_common::try_warn;
 
 use crate::{
   commands::monitor::{
-    add_monitor, move_bounded_workspaces_to_new_monitor, remove_monitor,
+    add_monitor, reconcile_workspace_bindings, remove_monitor,
     sort_monitors, update_monitor,
   },
   models::{Monitor, NativeMonitorProperties},
@@ -17,6 +17,7 @@ pub fn handle_display_settings_changed(
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   tracing::info!("Display settings changed.");
+  let topology_before = monitor_topology(&state.monitors());
 
   // Ignore the event if retrieval of the displays or their properties
   // fails (can happen transiently during sleep/wake).
@@ -48,13 +49,10 @@ pub fn handle_display_settings_changed(
     }
   }
 
-  let mut new_monitors: Vec<Monitor> = Vec::new();
-
   // Pair unmatched displays with unmatched monitors, or add new ones.
   for (display, properties) in unmatched_displays {
     if pending_monitors.is_empty() {
-      let monitor = add_monitor(display, properties, state)?;
-      new_monitors.push(monitor);
+      add_monitor(display, properties, state)?;
     } else {
       let monitor = pending_monitors.remove(0);
       update_monitor(&monitor, &display, properties, state)?;
@@ -77,8 +75,14 @@ pub fn handle_display_settings_changed(
   // Sort monitors by position.
   sort_monitors(&state.root_container)?;
 
-  for new_monitor in new_monitors {
-    move_bounded_workspaces_to_new_monitor(&new_monitor, state, config)?;
+  // USB and other non-topology events also raise this notification.
+  // Rebinding on those events would snap a manually moved workspace back
+  // and can hide its windows. Reload and real topology changes still
+  // reconcile.
+  if monitor_topology(&state.monitors()) != topology_before {
+    if let Err(error) = reconcile_workspace_bindings(state, config) {
+      tracing::warn!(%error, "Failed to reconcile workspace bindings.");
+    }
   }
 
   for window in state.windows() {
@@ -120,6 +124,42 @@ pub fn handle_display_settings_changed(
     .queue_container_to_redraw(state.root_container.clone());
 
   Ok(())
+}
+
+/// Identity, position, and primary role of the current monitors.
+///
+/// Friendly names are excluded so a transient name lookup does not count
+/// as a topology change.
+fn monitor_topology(
+  monitors: &[Monitor],
+) -> Vec<(String, i32, i32, bool)> {
+  let mut keys = monitors
+    .iter()
+    .map(|monitor| {
+      let properties = monitor.native_properties();
+      let identity = {
+        #[cfg(target_os = "macos")]
+        {
+          properties.device_uuid
+        }
+        #[cfg(target_os = "windows")]
+        {
+          properties
+            .device_path
+            .clone()
+            .unwrap_or_else(|| properties.handle.to_string())
+        }
+      };
+      (
+        identity,
+        properties.bounds.x(),
+        properties.bounds.y(),
+        properties.is_primary,
+      )
+    })
+    .collect::<Vec<_>>();
+  keys.sort();
+  keys
 }
 
 /// Finds the monitor matching the given display properties.

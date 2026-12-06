@@ -22,7 +22,8 @@ use crate::{
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
-      platform_sync, reload_config, shell_exec, toggle_pause,
+      join_shell_command, platform_sync, reload_config, shell_exec,
+      toggle_pause,
     },
     monitor::focus_monitor,
     window::{
@@ -629,7 +630,11 @@ impl WindowManager {
       InvokeCommand::ShellExec {
         hide_window,
         command,
-      } => shell_exec(&command.join(" "), *hide_window, state),
+      } => shell_exec(
+        &join_shell_command(command.as_slice()),
+        *hide_window,
+        state,
+      ),
       InvokeCommand::Size(args) => {
         match subject_container.as_window_container() {
           Ok(window) => set_window_size(
