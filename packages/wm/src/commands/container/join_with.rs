@@ -3,19 +3,28 @@ use wm_common::{TilingDirection, WmEvent};
 use wm_platform::Direction;
 
 use super::{
-  attach_container, detach_container, set_focused_descendant,
-  wrap_in_split_container,
+  attach_container, detach_container, flatten_child_split_containers,
+  set_focused_descendant, wrap_in_split_container,
 };
 use crate::{
   models::{Container, SplitContainer},
-  traits::{CommonGetters, TilingDirectionGetters, TilingSizeGetters},
+  traits::{
+    CommonGetters, TilingDirectionGetters, TilingSizeGetters,
+    MIN_TILING_SIZE,
+  },
   wm_state::WmState,
 };
 
-/// Groups a tiling window with its nearest directional sibling subtree.
+/// Groups a tiling window with the nearest tiled neighbor in one
+/// direction.
 ///
-/// Creates a tiled split perpendicular to the sibling's parent. Does not
-/// cross workspace boundaries or change the currently focused window.
+/// The search starts at the window and walks ancestors until a parent on
+/// that axis has a tiled sibling in the requested direction. The neighbor
+/// may be a window or a split. The new group keeps that neighbor's outer
+/// tiling size, and single-child wrappers left by the edit are removed.
+/// Does not cross workspace boundaries or change the currently focused
+/// window.
+#[allow(clippy::needless_pass_by_value)]
 pub fn join_with(
   container: Container,
   direction: &Direction,
@@ -43,6 +52,7 @@ pub fn join_with(
           .find_map(|sibling| sibling.as_tiling_container().ok()),
       };
       if let Some(target) = target {
+        let outer_size = target.tiling_size();
         let split = SplitContainer::new(
           parent.tiling_direction().inverse(),
           window.gaps_config().clone(),
@@ -54,6 +64,8 @@ pub fn join_with(
           Direction::Left | Direction::Up => split.child_count(),
         };
         attach_container(&container, &split.clone().into(), Some(index))?;
+        restore_neighbor_slot(&split, outer_size);
+        flatten_join_wrappers(&container)?;
         set_focused_descendant(&container, Some(&split.clone().into()));
         if let Some(focused) = focused {
           set_focused_descendant(&focused, None);
@@ -73,6 +85,53 @@ pub fn join_with(
     branch = parent.into();
   }
   bail!("No tiling windows in the specified direction.")
+}
+
+/// Puts back the neighbor's outer tiling size after the source is
+/// detached.
+///
+/// Detach donates the source window's size to every remaining sibling,
+/// including the new group. That group should keep the slot the neighbor
+/// already occupied. The donated size is given to the group's other
+/// siblings instead. A group with no siblings keeps the full parent.
+fn restore_neighbor_slot(split: &SplitContainer, outer_size: f32) {
+  let siblings = split.tiling_siblings().collect::<Vec<_>>();
+  if siblings.is_empty() {
+    return;
+  }
+
+  let donated = split.tiling_size() - outer_size;
+  let available = siblings.iter().fold(0.0, |sum, sibling| {
+    sum + sibling.tiling_size() - MIN_TILING_SIZE
+  });
+  if available <= f32::EPSILON {
+    return;
+  }
+
+  split.set_tiling_size(outer_size);
+  for sibling in &siblings {
+    let factor = (sibling.tiling_size() - MIN_TILING_SIZE) / available;
+    sibling.set_tiling_size(sibling.tiling_size() + factor * donated);
+  }
+}
+
+/// Removes single-child splits created while joining.
+///
+/// A perpendicular group that still has tiled siblings is left in place.
+fn flatten_join_wrappers(container: &Container) -> anyhow::Result<()> {
+  for ancestor in container.ancestors() {
+    if ancestor.as_monitor().is_some() || ancestor.as_root().is_some() {
+      break;
+    }
+
+    let is_workspace = ancestor.is_workspace();
+    flatten_child_split_containers(&ancestor)?;
+    if is_workspace {
+      break;
+    }
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -114,6 +173,8 @@ mod tests {
         None,
       )?;
       let source = windows[source_index].clone();
+      let neighbor_size = windows[target_index].tiling_size();
+      let outside_size = windows[2].tiling_size() + source.tiling_size();
       set_focused_descendant(&source.clone().into(), None);
       join_with(source.clone().into(), &direction, &mut state)?;
       let split = source
@@ -123,6 +184,12 @@ mod tests {
         .cloned()
         .context("Not a split.")?;
       assert_eq!(workspace.child_count(), 2);
+      assert_eq!(
+        split.tiling_direction(),
+        TilingDirection::from_direction(&direction).inverse()
+      );
+      assert!((split.tiling_size() - neighbor_size).abs() < 0.001);
+      assert!((windows[2].tiling_size() - outside_size).abs() < 0.001);
       assert_eq!(split.child_count(), 2);
       assert_eq!(
         windows[target_index].parent(),
@@ -213,7 +280,8 @@ mod tests {
     assert_eq!(target.tiling_layout(), TilingLayout::Accordion);
     assert_eq!(target.child_count(), 2);
     assert!(second.has_focus(None));
-    assert_eq!(workspace.child_count(), 1);
+    assert_eq!(workspace.child_count(), 2);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
     assert!(workspace
       .tiling_children()
       .all(|child| child.tiling_size().is_finite()));
@@ -250,6 +318,95 @@ mod tests {
     .is_err());
     assert_eq!(workspace.child_count(), 2);
     assert_eq!(source.parent(), Some(workspace.into()));
+    Ok(())
+  }
+
+  /// Skips a floating window placed between two tiled windows.
+  #[test]
+  fn join_with_skips_floating_between_tiling_windows() -> anyhow::Result<()>
+  {
+    use crate::models::NonTilingWindow;
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let left = TilingWindow::mock().call();
+    let right = TilingWindow::mock().call();
+    let floating = NonTilingWindow::mock().call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![left.clone().into()])
+      .call();
+    attach_container(
+      &floating.clone().into(),
+      &workspace.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &right.clone().into(),
+      &workspace.clone().into(),
+      None,
+    )?;
+    let monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    attach_container(
+      &monitor.into(),
+      &state.root_container.clone().into(),
+      None,
+    )?;
+
+    join_with(left.clone().into(), &Direction::Right, &mut state)?;
+
+    assert_eq!(left.parent(), right.parent());
+    assert_ne!(floating.parent(), left.parent());
+    assert_eq!(floating.parent(), Some(workspace.into()));
+    Ok(())
+  }
+
+  /// Alternating joins do not wrap the same pair in single-child splits.
+  #[test]
+  fn repeated_join_does_not_nest_single_child_wrappers(
+  ) -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let first = TilingWindow::mock().call();
+    let second = TilingWindow::mock().call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_containers(vec![first.clone().into(), second.clone().into()])
+      .call();
+    let monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    attach_container(
+      &monitor.into(),
+      &state.root_container.clone().into(),
+      None,
+    )?;
+
+    join_with(first.clone().into(), &Direction::Down, &mut state)?;
+    assert_eq!(first.parent(), second.parent());
+    assert_eq!(
+      first
+        .direction_container()
+        .context("No direction container.")?
+        .tiling_direction(),
+      TilingDirection::Horizontal
+    );
+    assert!(workspace.descendants().all(|container| {
+      container
+        .as_split()
+        .is_none_or(|split| split.child_count() != 1)
+    }));
+
+    join_with(first.clone().into(), &Direction::Right, &mut state)?;
+    assert_eq!(first.parent(), second.parent());
+    assert_eq!(
+      first
+        .direction_container()
+        .context("No direction container.")?
+        .tiling_direction(),
+      TilingDirection::Vertical
+    );
+    assert!(workspace.descendants().all(|container| {
+      container
+        .as_split()
+        .is_none_or(|split| split.child_count() != 1)
+    }));
     Ok(())
   }
 }
