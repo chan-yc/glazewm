@@ -305,10 +305,11 @@ a string, or an array. Clients that only accept a number need to handle
 the new forms.
 
 `update-workspace-config --bind-to-monitor` accepts the same YAML selector
-text, for example `0`, `main`, or `[office, main]`. Quote a list so the
-shell passes it as one argument. The running config is updated and
-bindings are applied immediately. Reloading the config file replaces that
-change.
+text, for example `0`, `main`, or `[office, main]`. A list that contains a
+space has to be one quoted argument, such as `--bind-to-monitor "[office, main]"`.
+Keybindings and IPC keep those quotes together. The running config is
+updated and bindings are applied immediately. Reloading the config file
+replaces that change.
 
 ### Config: Window rules
 

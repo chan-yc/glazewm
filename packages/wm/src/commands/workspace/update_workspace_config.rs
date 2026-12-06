@@ -1,7 +1,7 @@
 use anyhow::Context;
 use wm_common::{InvokeUpdateWorkspaceConfig, WmEvent, WorkspaceConfig};
 
-use super::sort_workspaces;
+use super::{activate_workspace, sort_workspaces};
 use crate::{
   commands::monitor::{
     move_workspace_to_monitor, reconcile_workspace_bindings,
@@ -27,6 +27,16 @@ pub fn update_workspace_config(
     if new_name != &current_config.name {
       if let Some(_other_workspace) = state.workspace_by_name(new_name) {
         anyhow::bail!("The workspace \"{}\" already exists", new_name);
+      }
+      if config
+        .value
+        .workspaces
+        .iter()
+        .any(|saved| saved.name == *new_name)
+      {
+        anyhow::bail!(
+          "The workspace \"{new_name}\" is already in the config."
+        );
       }
     }
   }
@@ -77,12 +87,36 @@ pub fn update_workspace_config(
     if updated_saved {
       reconcile_workspace_bindings(state, config)?;
     } else if let Some(binding) = &updated_config.bind_to_monitor {
-      let current_id = workspace.monitor().map(|monitor| monitor.id());
+      let origin = workspace.monitor();
+      let was_displayed = origin.as_ref().is_some_and(|monitor| {
+        monitor
+          .displayed_workspace()
+          .is_some_and(|displayed| displayed.id() == workspace.id())
+      });
+      let current_id = origin.as_ref().map(CommonGetters::id);
       if let Some(target) =
         Monitor::resolve_binding(binding, &state.monitors())
       {
         if current_id != Some(target.id()) {
-          move_workspace_to_monitor(workspace, &target, state, config)?;
+          move_workspace_to_monitor(
+            workspace,
+            &target,
+            was_displayed,
+            state,
+            config,
+          )?;
+          if let Some(origin) = origin {
+            if origin.child_count() == 0 {
+              if let Err(error) =
+                activate_workspace(None, Some(origin), state, config)
+              {
+                tracing::warn!(
+                  %error,
+                  "Failed to assign a workspace to an empty monitor."
+                );
+              }
+            }
+          }
         }
       }
     }

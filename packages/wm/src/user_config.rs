@@ -387,7 +387,10 @@ mod tests {
   use crate::{
     commands::{
       container::attach_container,
-      monitor::{reconcile_workspace_bindings, sort_monitors},
+      monitor::{
+        move_workspace_to_monitor, reconcile_workspace_bindings,
+        sort_monitors,
+      },
       workspace::activate_workspace,
     },
     models::NativeMonitorProperties,
@@ -541,6 +544,97 @@ mod tests {
     assert_eq!(second.workspaces()[0].config().name, "first");
     assert_eq!(first.child_count(), 1);
     assert_eq!(second.child_count(), 1);
+    Ok(())
+  }
+
+  /// Keeps the focused monitor when a displayed workspace moves.
+  #[test]
+  fn move_keeps_root_focus_and_redraws_previous_workspace(
+  ) -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config = UserConfig {
+      path: PathBuf::new(),
+      value: serde_yaml::from_str(SAMPLE_CONFIG)?,
+      value_str: String::new(),
+      window_rules_by_event: HashMap::new(),
+    };
+    let focused_monitor = Monitor::mock().call();
+    let other_monitor = Monitor::mock().call();
+    for monitor in [&focused_monitor, &other_monitor] {
+      attach_container(
+        &monitor.clone().into(),
+        &state.root_container.clone().into(),
+        None,
+      )?;
+    }
+    let home = Workspace::mock().name("home".to_string()).call();
+    let away = Workspace::mock().name("away".to_string()).call();
+    let background =
+      Workspace::mock().name("background".to_string()).call();
+    attach_container(
+      &home.clone().into(),
+      &focused_monitor.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &away.clone().into(),
+      &other_monitor.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &background.clone().into(),
+      &other_monitor.clone().into(),
+      None,
+    )?;
+
+    move_workspace_to_monitor(
+      &background,
+      &focused_monitor,
+      false,
+      &mut state,
+      &config,
+    )?;
+    assert_eq!(
+      state
+        .root_container
+        .borrow_child_focus_order()
+        .front()
+        .copied(),
+      Some(focused_monitor.id())
+    );
+    assert_eq!(
+      focused_monitor
+        .displayed_workspace()
+        .map(|workspace| workspace.id()),
+      Some(home.id())
+    );
+
+    state.pending_sync.clear();
+    move_workspace_to_monitor(
+      &home,
+      &other_monitor,
+      true,
+      &mut state,
+      &config,
+    )?;
+    assert_eq!(
+      state
+        .root_container
+        .borrow_child_focus_order()
+        .front()
+        .copied(),
+      Some(focused_monitor.id())
+    );
+    assert_eq!(
+      other_monitor
+        .displayed_workspace()
+        .map(|workspace| workspace.id()),
+      Some(home.id())
+    );
+    assert!(state
+      .pending_sync
+      .containers_to_redraw()
+      .contains_key(&away.id()));
     Ok(())
   }
 

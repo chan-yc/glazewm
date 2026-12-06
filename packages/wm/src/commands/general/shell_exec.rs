@@ -9,6 +9,24 @@ use wm_platform::DispatcherExtWindows;
 
 use crate::wm_state::WmState;
 
+/// Joins shell arguments after quote-aware splitting.
+///
+/// Arguments that contain whitespace are quoted again. `parse_command`
+/// uses those quotes to find a program path that contains spaces.
+pub fn join_shell_command(args: &[String]) -> String {
+  args
+    .iter()
+    .map(|arg| {
+      if arg.contains(char::is_whitespace) {
+        format!("\"{arg}\"")
+      } else {
+        arg.clone()
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub fn shell_exec(
   command: &str,
   // LINT: `hide_window` is only used on Windows.
@@ -154,4 +172,19 @@ fn parse_command(
   anyhow::bail!(
     "Shell exec failed for '{command}': program path is not valid."
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Quotes a program path that contains spaces after argument splitting.
+  #[test]
+  fn quoted_program_path_is_restored() {
+    let joined = join_shell_command(&[
+      r"C:\Program Files\Git\git-bash.exe".to_string(),
+      "--cd=foo".to_string(),
+    ]);
+    assert_eq!(joined, r#""C:\Program Files\Git\git-bash.exe" --cd=foo"#);
+  }
 }
