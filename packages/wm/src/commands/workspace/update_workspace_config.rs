@@ -3,8 +3,13 @@ use wm_common::{InvokeUpdateWorkspaceConfig, WmEvent, WorkspaceConfig};
 
 use super::sort_workspaces;
 use crate::{
-  commands::monitor::reconcile_workspace_bindings, models::Workspace,
-  traits::CommonGetters, user_config::UserConfig, wm_state::WmState,
+  commands::monitor::{
+    move_workspace_to_monitor, reconcile_workspace_bindings,
+  },
+  models::{Monitor, Workspace},
+  traits::CommonGetters,
+  user_config::UserConfig,
+  wm_state::WmState,
 };
 
 /// Updates one workspace and, when a monitor selector is included,
@@ -54,7 +59,7 @@ pub fn update_workspace_config(
   )?;
 
   if new_config.bind_to_monitor.is_some() {
-    if let Some(saved) = config
+    let updated_saved = if let Some(saved) = config
       .value
       .workspaces
       .iter_mut()
@@ -64,8 +69,23 @@ pub fn update_workspace_config(
       saved
         .bind_to_monitor
         .clone_from(&updated_config.bind_to_monitor);
+      true
+    } else {
+      false
+    };
+
+    if updated_saved {
+      reconcile_workspace_bindings(state, config)?;
+    } else if let Some(binding) = &updated_config.bind_to_monitor {
+      let current_id = workspace.monitor().map(|monitor| monitor.id());
+      if let Some(target) =
+        Monitor::resolve_binding(binding, &state.monitors())
+      {
+        if current_id != Some(target.id()) {
+          move_workspace_to_monitor(workspace, &target, state, config)?;
+        }
+      }
     }
-    reconcile_workspace_bindings(state, config)?;
   }
 
   state.emit_event(WmEvent::WorkspaceUpdated {
