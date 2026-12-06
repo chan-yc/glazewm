@@ -5,7 +5,9 @@ use wm_platform::Display;
 
 use crate::{
   commands::{
-    container::{attach_container, move_container_within_tree},
+    container::{
+      attach_container, move_container_within_tree, set_focused_descendant,
+    },
     workspace::{activate_workspace, sort_workspaces},
   },
   models::{Monitor, NativeMonitorProperties, Workspace},
@@ -81,9 +83,18 @@ pub fn reconcile_workspace_bindings(
   }
 
   // Fill empty monitors only after all moves, including swaps, are done.
+  // A missing unbound workspace must not skip redraw of the monitors that
+  // already moved.
   for monitor in monitors {
     if monitor.child_count() == 0 {
-      activate_workspace(None, Some(monitor), state, config)?;
+      if let Err(error) =
+        activate_workspace(None, Some(monitor), state, config)
+      {
+        tracing::warn!(
+          %error,
+          "Failed to assign a workspace to an empty monitor."
+        );
+      }
     }
   }
 
@@ -101,6 +112,9 @@ pub fn move_workspace_to_monitor(
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let origin_monitor = workspace.monitor().context("No monitor.")?;
+  let was_displayed = origin_monitor
+    .displayed_workspace()
+    .is_some_and(|displayed| displayed.id() == workspace.id());
 
   move_container_within_tree(
     &workspace.clone().into(),
@@ -123,15 +137,22 @@ pub fn move_workspace_to_monitor(
     );
   }
 
-  // Get currently displayed workspace on the target monitor.
-  let displayed_workspace = target_monitor
-    .displayed_workspace()
-    .context("No displayed workspace.")?;
+  // Keep a workspace that was on screen visible on its new monitor.
+  // The end ancestor is the workspace itself, so only that monitor's focus
+  // order changes. Passing the monitor would also focus it in the root.
+  if was_displayed {
+    let focused = workspace.clone().into();
+    set_focused_descendant(&focused, Some(&focused));
+  }
 
   state
     .pending_sync
-    .queue_container_to_redraw(workspace.clone())
-    .queue_container_to_redraw(displayed_workspace);
+    .queue_container_to_redraw(workspace.clone());
+  if let Some(displayed_workspace) = target_monitor.displayed_workspace() {
+    state
+      .pending_sync
+      .queue_container_to_redraw(displayed_workspace);
+  }
 
   if let Some(displayed_workspace) = origin_monitor.displayed_workspace() {
     state

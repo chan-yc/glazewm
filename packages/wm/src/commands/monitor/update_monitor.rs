@@ -13,6 +13,12 @@ pub fn update_monitor(
   native_properties: NativeMonitorProperties,
   state: &mut WmState,
 ) -> anyhow::Result<()> {
+  let mut native_properties = native_properties;
+  // A failed or empty lookup must not erase a name that already matched.
+  if native_properties.friendly_name.is_none() {
+    native_properties.friendly_name =
+      monitor.native_properties().friendly_name;
+  }
   monitor.set_native(native_display.clone());
   monitor.set_native_properties(native_properties);
 

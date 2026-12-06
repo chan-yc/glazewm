@@ -132,6 +132,9 @@ impl Display {
           return Ok((!name.is_empty()).then_some(name));
         }
       }
+      tracing::warn!(
+        "No display configuration path matched {device_path}."
+      );
       return Ok(None);
     }
     Err(

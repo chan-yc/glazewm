@@ -17,6 +17,7 @@ pub fn handle_display_settings_changed(
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   tracing::info!("Display settings changed.");
+  let topology_before = monitor_topology(&state.monitors());
 
   // Ignore the event if retrieval of the displays or their properties
   // fails (can happen transiently during sleep/wake).
@@ -74,7 +75,15 @@ pub fn handle_display_settings_changed(
   // Sort monitors by position.
   sort_monitors(&state.root_container)?;
 
-  reconcile_workspace_bindings(state, config)?;
+  // USB and other non-topology events also raise this notification.
+  // Rebinding on those events would snap a manually moved workspace back
+  // and can hide its windows. Reload and real topology changes still
+  // reconcile.
+  if monitor_topology(&state.monitors()) != topology_before {
+    if let Err(error) = reconcile_workspace_bindings(state, config) {
+      tracing::warn!(%error, "Failed to reconcile workspace bindings.");
+    }
+  }
 
   for window in state.windows() {
     // Display setting changes can spread windows out sporadically, so mark
@@ -115,6 +124,42 @@ pub fn handle_display_settings_changed(
     .queue_container_to_redraw(state.root_container.clone());
 
   Ok(())
+}
+
+/// Identity, position, and primary role of the current monitors.
+///
+/// Friendly names are excluded so a transient name lookup does not count
+/// as a topology change.
+fn monitor_topology(
+  monitors: &[Monitor],
+) -> Vec<(String, i32, i32, bool)> {
+  let mut keys = monitors
+    .iter()
+    .map(|monitor| {
+      let properties = monitor.native_properties();
+      let identity = {
+        #[cfg(target_os = "macos")]
+        {
+          properties.device_uuid
+        }
+        #[cfg(target_os = "windows")]
+        {
+          properties
+            .device_path
+            .clone()
+            .unwrap_or_else(|| properties.handle.to_string())
+        }
+      };
+      (
+        identity,
+        properties.bounds.x(),
+        properties.bounds.y(),
+        properties.is_primary,
+      )
+    })
+    .collect::<Vec<_>>();
+  keys.sort();
+  keys
 }
 
 /// Finds the monitor matching the given display properties.

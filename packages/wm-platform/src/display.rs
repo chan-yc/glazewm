@@ -335,6 +335,9 @@ mod tests {
         display.name().map_err(|error| error.to_string())?,
         display.is_primary().map_err(|error| error.to_string())?
       );
+      // `None` is a display with no friendly name, or a path that did not
+      // match. Reconciliation treats that as unknown and does not fall
+      // through to another selector.
       assert!(name.as_ref().is_none_or(|name| !name.is_empty()));
     }
     Ok(())

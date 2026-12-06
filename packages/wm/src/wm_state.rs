@@ -15,7 +15,7 @@ use crate::{
   commands::{
     container::set_focused_descendant,
     general::platform_sync,
-    monitor::{add_monitor, reconcile_workspace_bindings},
+    monitor::{add_monitor, reconcile_workspace_bindings, sort_monitors},
     window::{manage_window, unmanage_window},
   },
   models::{
@@ -118,6 +118,7 @@ impl WmState {
       }
     }
 
+    sort_monitors(&self.root_container)?;
     reconcile_workspace_bindings(self, config)?;
 
     // Manage windows in reverse z-order (bottom to top). This helps to

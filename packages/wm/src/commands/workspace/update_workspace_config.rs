@@ -3,14 +3,16 @@ use wm_common::{InvokeUpdateWorkspaceConfig, WmEvent, WorkspaceConfig};
 
 use super::sort_workspaces;
 use crate::{
-  models::Workspace, traits::CommonGetters, user_config::UserConfig,
-  wm_state::WmState,
+  commands::monitor::reconcile_workspace_bindings, models::Workspace,
+  traits::CommonGetters, user_config::UserConfig, wm_state::WmState,
 };
 
+/// Updates one workspace and, when a monitor selector is included,
+/// reapplies bindings until the config file is reloaded.
 pub fn update_workspace_config(
   workspace: &Workspace,
-  state: &WmState,
-  config: &UserConfig,
+  state: &mut WmState,
+  config: &mut UserConfig,
   new_config: &InvokeUpdateWorkspaceConfig,
 ) -> anyhow::Result<()> {
   let current_config = workspace.config();
@@ -34,25 +36,37 @@ pub fn update_workspace_config(
       .display_name
       .clone()
       .or(current_config.display_name.clone()),
-    bind_to_monitor: new_config
-      .bind_to_monitor
-      .map(|index| {
-        wm_common::MonitorBinding::Single(
-          wm_common::MonitorSelector::Index(index),
-        )
-      })
-      .or(current_config.bind_to_monitor),
+    bind_to_monitor: if let Some(binding) = &new_config.bind_to_monitor {
+      Some(serde_yaml::from_str(binding).context(
+        "Invalid bind_to_monitor value. Use a YAML selector such as 0, main, secondary, or [office, main].",
+      )?)
+    } else {
+      current_config.bind_to_monitor
+    },
     keep_alive: new_config.keep_alive.unwrap_or(current_config.keep_alive),
   };
 
-  workspace.set_config(updated_config);
+  workspace.set_config(updated_config.clone());
 
   sort_workspaces(
     &workspace.monitor().context("No displayed workspace.")?,
     config,
   )?;
 
-  // TODO: Re-assign bound workspaces to their respective monitors.
+  if new_config.bind_to_monitor.is_some() {
+    if let Some(saved) = config
+      .value
+      .workspaces
+      .iter_mut()
+      .find(|saved| saved.name == current_config.name)
+    {
+      saved.name.clone_from(&updated_config.name);
+      saved
+        .bind_to_monitor
+        .clone_from(&updated_config.bind_to_monitor);
+    }
+    reconcile_workspace_bindings(state, config)?;
+  }
 
   state.emit_event(WmEvent::WorkspaceUpdated {
     updated_workspace: workspace.to_dto()?,

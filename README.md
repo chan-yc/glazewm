@@ -257,6 +257,59 @@ workspaces:
     keep_alive: false
 ```
 
+`bind_to_monitor` accepts a single selector or a non-empty ordered list.
+Selectors are tried in order. The first match wins. If nothing matches, a
+new workspace activates on the focused monitor and an already active
+workspace stays where it is.
+
+- A number is a zero-based index from left to right, then top to bottom.
+- `main` is the primary monitor from system settings.
+- `secondary` is the non-primary monitor, only when exactly two monitors
+  are connected and one of them is primary. It is not used when neither
+  monitor is primary.
+- Any other string is a case-insensitive regular expression against the
+  monitor's friendly name. It is not anchored, so `dell` matches
+  `Dell U2724D`. Quote a literal name from `glazewm list-monitors`, which
+  prints `^escaped-name$`. `main` and `secondary` cannot be used as exact
+  names. A quoted `"0"` is a pattern, not index 0. Invalid patterns and
+  empty lists are configuration errors.
+
+An unknown friendly name is not a confirmed miss. If a pattern cannot be
+decided because a connected monitor has no name, later selectors in that
+list are not used and the workspace is left in place. A name that is
+present and does not match does fall through. `list-monitors` prints
+`friendly name unavailable` when a display has no name. On Windows,
+`deviceName` (for example `\\.\DISPLAY1`) is the adapter name and is not
+used by patterns.
+
+```yaml
+workspaces:
+  - name: "1"
+    bind_to_monitor: main
+    keep_alive: true
+  - name: "Z"
+    bind_to_monitor: ['^DELL P2725D$', 'LG.*', main]
+    keep_alive: true
+```
+
+Bindings are applied on startup and when the config is reloaded. They are
+also applied after a real monitor change: a display is added or removed,
+the left-to-right order changes, or the primary monitor changes. Other
+display-setting events, such as plugging in a USB device, do not move
+workspaces. A workspace you moved by hand therefore stays put until the
+next reload or real monitor change.
+
+`glazewm query monitors` keeps its JSON output, including `friendlyName`
+and `isPrimary`. `UserConfigChanged` can emit `bindToMonitor` as a number,
+a string, or an array. Clients that only accept a number need to handle
+the new forms.
+
+`update-workspace-config --bind-to-monitor` accepts the same YAML selector
+text, for example `0`, `main`, or `[office, main]`. Quote a list so the
+shell passes it as one argument. The running config is updated and
+bindings are applied immediately. Reloading the config file replaces that
+change.
+
 ### Config: Window rules
 
 Commands can be run when a window is first launched. This is useful for adding window-specific behaviors like always starting a window as fullscreen or assigning to a specific workspace.

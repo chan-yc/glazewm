@@ -43,10 +43,7 @@ impl Monitor {
     let candidates = properties
       .iter()
       .map(|properties| {
-        (
-          properties.friendly_name.as_deref().unwrap_or(""),
-          properties.is_primary,
-        )
+        (properties.friendly_name.as_deref(), properties.is_primary)
       })
       .collect::<Vec<_>>();
     binding

@@ -102,30 +102,58 @@ impl PartialEq for MonitorSelector {
 impl MonitorBinding {
   /// Resolves preferences against monitors ordered from left to right.
   ///
-  /// Each tuple contains the friendly name and system-primary status.
-  /// Returns `None` when no selector matches a connected monitor.
+  /// Each tuple is the friendly name and system-primary status. `None`
+  /// means the name is unknown, which is different from a confirmed
+  /// non-match. A pattern that cannot be decided because a name is
+  /// unknown does not fall through to later selectors.
+  ///
+  /// `secondary` matches only when exactly two monitors are connected and
+  /// one of them is primary. Returns `None` when no selector matches.
   #[must_use]
-  pub fn resolve(&self, monitors: &[(&str, bool)]) -> Option<usize> {
+  pub fn resolve(
+    &self,
+    monitors: &[(Option<&str>, bool)],
+  ) -> Option<usize> {
     let selectors = match self {
       Self::Single(selector) => std::slice::from_ref(selector),
       Self::List(selectors) => selectors.as_slice(),
     };
 
-    selectors.iter().find_map(|selector| match selector {
-      MonitorSelector::Index(index) => usize::try_from(*index)
-        .ok()
-        .filter(|index| *index < monitors.len()),
-      MonitorSelector::Main => {
-        monitors.iter().position(|(_, primary)| *primary)
+    for selector in selectors {
+      let resolved = match selector {
+        MonitorSelector::Index(index) => usize::try_from(*index)
+          .ok()
+          .filter(|index| *index < monitors.len()),
+        MonitorSelector::Main => {
+          monitors.iter().position(|(_, primary)| *primary)
+        }
+        MonitorSelector::Secondary
+          if monitors.len() == 2
+            && monitors.iter().any(|(_, primary)| *primary) =>
+        {
+          monitors.iter().position(|(_, primary)| !primary)
+        }
+        MonitorSelector::Secondary => None,
+        MonitorSelector::Pattern(pattern) => {
+          let matched = monitors.iter().position(|(name, _)| {
+            name.is_some_and(|name| {
+              !name.is_empty() && pattern.is_match(name)
+            })
+          });
+          if matched.is_none()
+            && monitors.iter().any(|(name, _)| name.is_none())
+          {
+            return None;
+          }
+          matched
+        }
+      };
+      if resolved.is_some() {
+        return resolved;
       }
-      MonitorSelector::Secondary if monitors.len() == 2 => {
-        monitors.iter().position(|(_, primary)| !primary)
-      }
-      MonitorSelector::Secondary => None,
-      MonitorSelector::Pattern(pattern) => monitors
-        .iter()
-        .position(|(name, _)| !name.is_empty() && pattern.is_match(name)),
-    })
+    }
+
+    None
   }
 }
 
@@ -137,9 +165,9 @@ mod tests {
   #[test]
   fn resolves_preferences() -> anyhow::Result<()> {
     let monitors = [
-      ("Dell U2724D", false),
-      ("Laptop Panel", true),
-      ("LG", false),
+      (Some("Dell U2724D"), false),
+      (Some("Laptop Panel"), true),
+      (Some("LG"), false),
     ];
     for (input, expected) in [
       ("0", Some(0)),
@@ -164,22 +192,36 @@ mod tests {
     let binding: MonitorBinding =
       serde_json::from_str(r#"["Dell", "LG", "main"]"#)?;
     assert_eq!(
-      binding.resolve(&[("Laptop", true), ("LG", false)]),
+      binding.resolve(&[(Some("Laptop"), true), (Some("LG"), false)]),
       Some(1)
     );
-    assert_eq!(binding.resolve(&[("Laptop", true)]), Some(0));
+    assert_eq!(binding.resolve(&[(Some("Laptop"), true)]), Some(0));
     assert_eq!(binding.resolve(&[]), None);
     let secondary: MonitorBinding =
       serde_json::from_str(r#""secondary""#)?;
     assert_eq!(
-      secondary.resolve(&[("Laptop", true), ("Dell", false)]),
+      secondary.resolve(&[(Some("Laptop"), true), (Some("Dell"), false)]),
       Some(1)
     );
-    assert_eq!(secondary.resolve(&[("Laptop", true)]), None);
+    assert_eq!(secondary.resolve(&[(Some("Laptop"), true)]), None);
+    assert_eq!(
+      secondary.resolve(&[(Some("Left"), false), (Some("Right"), false)]),
+      None
+    );
     let pattern: MonitorBinding = serde_json::from_str(r#""Dell""#)?;
     assert_eq!(
-      pattern.resolve(&[("Dell", false), ("Dell", true)]),
+      pattern.resolve(&[(Some("Dell"), false), (Some("Dell"), true)]),
       Some(0)
+    );
+    let fallback: MonitorBinding =
+      serde_json::from_str(r#"["office", "main"]"#)?;
+    assert_eq!(
+      fallback.resolve(&[(None, false), (Some("Laptop"), true)]),
+      None
+    );
+    assert_eq!(
+      fallback.resolve(&[(Some("Other"), false), (Some("Laptop"), true)]),
+      Some(1)
     );
     Ok(())
   }

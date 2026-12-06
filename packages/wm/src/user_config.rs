@@ -83,7 +83,7 @@ impl UserConfig {
       config_path.parent().context("Invalid config path.")?;
 
     fs::create_dir_all(parent_dir).with_context(|| {
-      format!("Unable to create directory {}.", &config_path.display())
+      format!("Unable to create directory {}.", config_path.display())
     })?;
 
     fs::write(config_path, SAMPLE_CONFIG).with_context(|| {
@@ -396,6 +396,7 @@ mod tests {
 
   /// Follows monitor identity through reordering, fallback, and return.
   #[test]
+  #[allow(clippy::too_many_lines)]
   fn monitor_bindings_follow_preferences() -> anyhow::Result<()> {
     let (_event_loop, mut state) = mock_wm_state()?;
     let mut config = UserConfig {
@@ -478,6 +479,13 @@ mod tests {
     reconcile_workspace_bindings(&mut state, &config)?;
     assert_eq!(
       workspace.monitor().context("No monitor.")?.id(),
+      external.id()
+    );
+    properties.friendly_name = Some("Other".into());
+    external.set_native_properties(properties.clone());
+    reconcile_workspace_bindings(&mut state, &config)?;
+    assert_eq!(
+      workspace.monitor().context("No monitor.")?.id(),
       laptop.id()
     );
 
@@ -545,7 +553,7 @@ mod tests {
       workspace
         .bind_to_monitor
         .context("Missing binding.")?
-        .resolve(&[("Laptop", true)]),
+        .resolve(&[(Some("Laptop"), true)]),
       Some(0)
     );
     for binding in ["[]", "'['", "[main, '[']", "-1", "[[0]]"] {

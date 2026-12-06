@@ -431,8 +431,10 @@ pub struct InvokeUpdateWorkspaceConfig {
   #[clap(long, allow_hyphen_values = true)]
   pub display_name: Option<String>,
 
+  /// YAML monitor selector: `0`, `main`, `secondary`, or `[office,
+  /// main]`.
   #[clap(long)]
-  pub bind_to_monitor: Option<u32>,
+  pub bind_to_monitor: Option<String>,
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
