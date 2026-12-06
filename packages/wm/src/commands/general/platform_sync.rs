@@ -292,9 +292,11 @@ fn stacking_z_order(
 /// window after its predecessor during that walk moves the predecessor
 /// again, so the focused window ends underneath. This plan walks each
 /// outermost accordion from most recently focused to oldest. The front
-/// window uses the normal stacking rule, which is `AfterWindow` of the
-/// workspace focus when focus is a tiled window outside the stack. Each
-/// older window is placed directly below the previous one.
+/// window always uses the bring-to-front stacking rule. On an ordinary
+/// redraw that rule is `AfterWindow` of the workspace focus, so a focused
+/// floating or fullscreen window stays above the stack. `Normal` would
+/// clear `HWND_TOPMOST` and raise the stack over that window. Each older
+/// window is placed directly below the previous one.
 ///
 /// # Platform-specific
 ///
@@ -304,7 +306,6 @@ fn stacking_z_order(
 #[cfg(any(target_os = "windows", test))]
 fn accordion_z_order_plan<'a>(
   windows: &[&'a WindowContainer],
-  windows_to_bring_to_front: &[WindowContainer],
 ) -> Vec<(&'a WindowContainer, StackPosition)> {
   let mut accordion_windows = windows
     .iter()
@@ -332,33 +333,38 @@ fn accordion_z_order_plan<'a>(
         if let Some(predecessor) = accordion_predecessor(window) {
           StackPosition::Below(predecessor)
         } else {
-          let should_bring_to_front = windows_to_bring_to_front
-            .iter()
-            .any(|candidate| candidate.id() == window.id());
-          StackPosition::Standard(stacking_z_order(
-            window,
-            should_bring_to_front,
-          ))
+          StackPosition::Standard(stacking_z_order(window, true))
         };
       (window, position)
     })
     .collect()
 }
 
+/// Whether this accordion window is on the workspace currently shown.
+///
+/// `set_z_order` uses `SWP_SHOWWINDOW`. Restacking a window whose
+/// workspace was just hidden would show it again after `SW_HIDE`.
+#[cfg(any(target_os = "windows", test))]
+fn accordion_restack_applies(window: &WindowContainer) -> bool {
+  window
+    .workspace()
+    .is_some_and(|workspace| workspace.is_displayed())
+}
+
 /// Restacks accordion windows front-to-back.
+///
+/// Windows on a workspace that is not displayed are skipped.
 ///
 /// # Platform-specific
 ///
 /// * Windows: each step calls `set_z_order` with no move and no resize.
 /// * macOS: not called. See [`accordion_z_order_plan`].
 #[cfg(target_os = "windows")]
-fn apply_accordion_z_order(
-  windows: &[&WindowContainer],
-  windows_to_bring_to_front: &[WindowContainer],
-) {
-  for (window, position) in
-    accordion_z_order_plan(windows, windows_to_bring_to_front)
-  {
+fn apply_accordion_z_order(windows: &[&WindowContainer]) {
+  for (window, position) in accordion_z_order_plan(windows) {
+    if !accordion_restack_applies(window) {
+      continue;
+    }
     let z_order = match position {
       StackPosition::Standard(z_order) => z_order,
       StackPosition::Below(predecessor) => {
@@ -515,7 +521,7 @@ fn redraw_containers(
 
   // The position pass has finished, so predecessors no longer move.
   #[cfg(target_os = "windows")]
-  apply_accordion_z_order(&windows_to_update, &windows_to_bring_to_front);
+  apply_accordion_z_order(&windows_to_update);
 
   Ok(())
 }
@@ -808,7 +814,9 @@ mod tests {
   use super::*;
   use crate::{
     commands::container::set_focused_descendant,
-    models::{SplitContainer, TilingWindow, Workspace},
+    models::{
+      Monitor, NonTilingWindow, SplitContainer, TilingWindow, Workspace,
+    },
   };
 
   /// Keeps a background accordion ordered by its own focus history.
@@ -868,7 +876,7 @@ mod tests {
       browser.clone().into(),
     ];
     let window_refs = windows.iter().collect::<Vec<_>>();
-    let plan = accordion_z_order_plan(&window_refs, &windows);
+    let plan = accordion_z_order_plan(&window_refs);
     assert_eq!(plan.len(), 2);
     assert_eq!(plan[0].0.id(), browser.id());
     assert!(matches!(
@@ -886,7 +894,7 @@ mod tests {
     }
 
     set_focused_descendant(&left.into(), None);
-    let plan = accordion_z_order_plan(&window_refs, &windows);
+    let plan = accordion_z_order_plan(&window_refs);
     assert_eq!(plan[0].0.id(), browser.id());
     assert!(matches!(
       plan[0].1,
@@ -928,7 +936,7 @@ mod tests {
       last.clone().into(),
     ];
     let window_refs = windows.iter().collect::<Vec<_>>();
-    let plan = accordion_z_order_plan(&window_refs, &windows);
+    let plan = accordion_z_order_plan(&window_refs);
 
     assert_eq!(
       plan
@@ -957,5 +965,60 @@ mod tests {
         panic!("expected last below middle, got {z_order:?}")
       }
     }
+  }
+
+  /// Keeps the accordion front behind a focused floating window.
+  #[test]
+  fn accordion_front_follows_focused_floating_window() {
+    let editor = TilingWindow::mock().call();
+    let browser = TilingWindow::mock().call();
+    let floating = NonTilingWindow::mock().call();
+    let stack = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![
+        editor.clone().into(),
+        browser.clone().into(),
+      ])
+      .call();
+    let _workspace = Workspace::mock()
+      .tiling_containers(vec![stack.into()])
+      .non_tiling_windows(vec![floating.clone()])
+      .call();
+
+    set_focused_descendant(&floating.into(), None);
+
+    let windows: Vec<WindowContainer> =
+      vec![editor.clone().into(), browser.into()];
+    let window_refs = windows.iter().collect::<Vec<_>>();
+    let plan = accordion_z_order_plan(&window_refs);
+
+    assert_eq!(plan[0].0.id(), editor.id());
+    assert!(matches!(
+      plan[0].1,
+      StackPosition::Standard(WindowZOrder::AfterWindow(_))
+    ));
+  }
+
+  /// Skips accordion windows on a workspace that is not displayed.
+  #[test]
+  fn hidden_workspace_is_not_restacked() {
+    let hidden_window = TilingWindow::mock().call();
+    let hidden = Workspace::mock()
+      .name("hidden".to_string())
+      .tiling_containers(vec![hidden_window.clone().into()])
+      .call();
+    assert!(!accordion_restack_applies(&hidden_window.clone().into()));
+
+    let shown_window = TilingWindow::mock().call();
+    let shown = Workspace::mock()
+      .name("shown".to_string())
+      .tiling_containers(vec![shown_window.clone().into()])
+      .call();
+    let _monitor = Monitor::mock()
+      .workspaces(vec![shown.clone(), hidden])
+      .call();
+
+    assert!(accordion_restack_applies(&shown_window.into()));
+    assert!(!accordion_restack_applies(&hidden_window.into()));
   }
 }

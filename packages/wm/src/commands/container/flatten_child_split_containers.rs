@@ -31,7 +31,14 @@ pub fn flatten_child_split_containers(
       // single split container child.
       if let Some(split_child) = tiling_children[0].as_split() {
         let direction = split_child.tiling_direction();
-        parent.set_tiling_layout(split_child.tiling_layout());
+        let child_layout = split_child.tiling_layout();
+        // A leftover one-child tiles split must not turn an accordion
+        // parent back into tiles. An accordion child still promotes.
+        if child_layout == TilingLayout::Accordion
+          || parent.tiling_layout() != TilingLayout::Accordion
+        {
+          parent.set_tiling_layout(child_layout);
+        }
         flatten_split_container(split_child.clone())?;
         parent.set_tiling_direction(direction);
       }
@@ -202,6 +209,49 @@ mod tests {
     assert!(!split.is_detached());
     assert_eq!(split.tiling_layout(), TilingLayout::Accordion);
     assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+    Ok(())
+  }
+
+  /// Keeps an accordion when its last child is a one-window tiles split.
+  #[test]
+  fn flatten_keeps_accordion_around_tiles_split() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let tiles = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![tiles.into()])
+      .call();
+
+    flatten_child_split_containers(&workspace.clone().into())?;
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
+    Ok(())
+  }
+
+  /// Inverts a sole tiles split onto a tiles parent.
+  #[test]
+  fn flatten_inverts_sole_tiles_split() -> anyhow::Result<()> {
+    let window = TilingWindow::mock().call();
+    let tiles = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Horizontal)
+      .tiling_containers(vec![tiles.into()])
+      .call();
+
+    flatten_child_split_containers(&workspace.clone().into())?;
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(workspace.children()[0].id(), window.id());
     Ok(())
   }
 }

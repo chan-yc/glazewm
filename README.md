@@ -129,8 +129,10 @@ both events describe the container after both updates.
 
 On Windows, accordion windows are restacked after positions are applied,
 most recently focused first, so the focused window stays above the rest of
-its stack. macOS has no public window z-order API, so those windows keep
-the system order.
+its stack. The front window is placed under the workspace focus when that
+focus is outside the stack, including a floating or fullscreen window.
+Windows on a workspace that is not displayed are left hidden. macOS has no
+public window z-order API, so those windows keep the system order.
 
 For a development instance, run `resources/scripts/test-accordion.ps1
 -WorkspaceId <id>` against a workspace containing exactly two direct tiled
