@@ -115,17 +115,12 @@ pub trait CommonGetters {
 
   /// Children in order of last focus.
   fn child_focus_order(&self) -> Box<dyn Iterator<Item = Container> + '_> {
-    let child_focus_order = self.borrow_child_focus_order();
-
-    Box::new(std::iter::from_fn(move || {
-      for child_id in child_focus_order.iter() {
-        if let Some(child) = self.child_by_id(child_id) {
-          return Some(child);
-        }
-      }
-
-      None
-    }))
+    let child_ids = self.borrow_child_focus_order().clone();
+    Box::new(
+      child_ids
+        .into_iter()
+        .filter_map(|child_id| self.child_by_id(&child_id)),
+    )
   }
 
   /// Leaf nodes (i.e. windows and workspaces) in order of last focus.
@@ -374,4 +369,51 @@ macro_rules! impl_common_getters {
       }
     }
   };
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::TilingLayout;
+
+  use super::*;
+  use crate::{
+    models::{Monitor, NonTilingWindow, TilingWindow, Workspace},
+    traits::PositionGetters,
+  };
+
+  /// Advances past floating and stale entries and terminates after each
+  /// child.
+  #[test]
+  fn focus_order_advances_and_accordion_skips_floating(
+  ) -> anyhow::Result<()> {
+    let first = TilingWindow::mock().call();
+    let second = TilingWindow::mock().call();
+    let floating = NonTilingWindow::mock().call();
+    let workspace = Workspace::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![first.clone().into(), second.clone().into()])
+      .non_tiling_windows(vec![floating.clone()])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+    *workspace.borrow_child_focus_order_mut() =
+      [Uuid::new_v4(), floating.id(), second.id(), first.id()].into();
+
+    let actual = workspace
+      .child_focus_order()
+      .take(4)
+      .map(|child| child.id())
+      .collect::<Vec<_>>();
+    assert_eq!(actual, vec![floating.id(), second.id(), first.id()]);
+    assert!(first.to_rect()?.width() > 0);
+    assert!(second.to_rect()?.width() > 0);
+
+    workspace.borrow_child_focus_order_mut().clear();
+    assert!(workspace.child_focus_order().next().is_none());
+    workspace
+      .borrow_child_focus_order_mut()
+      .push_back(Uuid::new_v4());
+    assert!(workspace.child_focus_order().next().is_none());
+    Ok(())
+  }
 }
