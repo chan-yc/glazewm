@@ -141,6 +141,26 @@ the original layout. It does not check z-order. Supply `-Padding` for the
 effective pixel padding if it differs from 30. Native overlap, focus, and
 mixed-DPI behavior should also be checked on the desktop.
 
+Use `join-with left|down|up|right` to group the focused tiled window with
+its nearest directional neighbor. The search walks ancestor containers
+without crossing workspace boundaries. The neighbor may itself be a split;
+its contents, layout, and outer size are preserved. Joining creates a new
+tiled group perpendicular to its parent and keeps focus unchanged. Floating
+windows are skipped. A missing neighbor returns an error without changing
+the tree. Repeating the command does not wrap the same pair in an extra
+single-child split.
+
+For two stacked windows and one separate window, focus one of the pair:
+
+```powershell
+glazewm command join-with right
+glazewm command layout accordion
+```
+
+These commands can also be combined in a keybinding, for example
+`commands: ['join-with right', 'layout accordion']`. To move a window out
+of the group, use the existing directional move commands.
+
 ## Contributing
 
 Help fix something that annoys you, or add a feature you've been wanting for a long time! Contributions are very welcome.
