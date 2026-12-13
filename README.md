@@ -1,6 +1,36 @@
-> Personal fork of [glzr-io/glazewm](https://github.com/glzr-io/glazewm). Use that repository for the official project. This fork is for personal use.
->
-> It adds accordion layouts, `join-with`, and named monitor bindings. The commands are documented with the other config options below.
+> This is a personal fork of [glzr-io/glazewm](https://github.com/glzr-io/glazewm). Use that repository for the official project. This fork is for personal use.
+
+**Accordion layout.** `layout accordion` stacks the parent of the focused tiled window so one window is visible.
+
+```powershell
+glazewm command layout accordion
+```
+
+`focus --direction down --wrap-around-workspace` stays in the current workspace when that direction has no neighbor. Pass `--direction` with that flag.
+
+Set the exposed edge with `gaps.accordion_padding`. The default is `30px`.
+
+**Join with a neighbor.** `join-with right` groups the focused tiled window with the tiled neighbor on that side.
+
+```powershell
+glazewm command join-with right
+```
+
+**Monitor binding.** `bind_to_monitor` takes an index, `main`, `secondary`, a case-insensitive name pattern, or a list. The first match is used.
+
+```yaml
+bind_to_monitor: ["^DELL P2725D$", main]
+```
+
+`secondary` applies only when two monitors are connected and one of them is primary.
+
+`glazewm list-monitors` prints each index and a pattern you can paste. When a connected monitor has no friendly name, a pattern does not use the next selector.
+
+Quote a list that contains a space so it stays one argument.
+
+```powershell
+glazewm command update-workspace-config --bind-to-monitor "[office, main]"
+```
 
 <div align="center">
 
@@ -146,18 +176,6 @@ keybindings:
     bindings: ["alt+shift+1"]
 ```
 
-`layout` changes the parent of the focused tiled window. `layout accordion` stacks that group so one window is visible. `join-with right` groups the focused window with the tiled neighbor on that side. `focus --direction down --wrap-around-workspace` stays inside the workspace when that direction has no neighbor. The flag requires `--direction`.
-
-```yaml
-keybindings:
-  - commands: ["layout accordion"]
-    bindings: ["alt+a"]
-  - commands: ["join-with right", "layout accordion"]
-    bindings: ["alt+shift+a"]
-  - commands: ["focus --direction down --wrap-around-workspace"]
-    bindings: ["alt+down"]
-```
-
 **Full list of keys that can be used for keybindings:**
 
 <details>
@@ -242,9 +260,6 @@ gaps:
   # Gap between adjacent windows.
   inner_gap: "20px"
 
-  # Padding between overlapping windows in an accordion.
-  accordion_padding: "30px"
-
   # Gap between windows and the screen edge.
   outer_gap:
     top: "20px"
@@ -269,17 +284,12 @@ workspaces:
     display_name: "Work"
 
     # Optionally force the workspace on a specific monitor if it exists.
-    # A number is an index from the left. `main` is the primary monitor.
-    # `secondary` is the other monitor when exactly two are connected and
-    # one is primary. Any other string is a case-insensitive name pattern.
-    # A list tries each selector in order.
+    # 0 is your leftmost screen, 1 is the next one to the right, and so on.
     bind_to_monitor: 0
 
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
 ```
-
-`glazewm list-monitors` prints each index, which monitor is primary, and a name pattern you can paste into `bind_to_monitor`. If a connected monitor has no friendly name yet, a pattern does not fall through to the next selector. `update-workspace-config --bind-to-monitor` takes the same text. A list that contains a space has to be one quoted argument, for example `--bind-to-monitor "[office, main]"`.
 
 ### Config: Window rules
 
