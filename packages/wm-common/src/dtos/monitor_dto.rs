@@ -23,6 +23,10 @@ pub struct MonitorDto {
   pub scale_factor: f32,
   pub handle: Option<isize>,
   pub device_name: String,
+  #[serde(default)]
+  pub friendly_name: Option<String>,
+  #[serde(default)]
+  pub is_primary: bool,
   pub device_path: Option<String>,
   pub hardware_id: Option<String>,
   pub working_rect: Rect,

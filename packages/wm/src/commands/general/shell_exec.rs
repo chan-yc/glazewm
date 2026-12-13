@@ -1,13 +1,18 @@
 use std::path::Path;
 
-#[cfg(target_os = "windows")]
 use anyhow::Context;
 #[cfg(target_os = "macos")]
 use shell_util::{CommandOptions, Shell};
+use wm_common::{join_command_line, split_command_line};
 #[cfg(target_os = "windows")]
 use wm_platform::DispatcherExtWindows;
 
 use crate::wm_state::WmState;
+
+/// Joins shell arguments so [`split_command_line`] returns the same list.
+pub fn join_shell_command(args: &[String]) -> String {
+  join_command_line(args)
+}
 
 pub fn shell_exec(
   command: &str,
@@ -111,21 +116,15 @@ fn parse_command(
   let command_parts =
     expanded_command.split_whitespace().collect::<Vec<_>>();
 
-  // If the command starts with double quotes, then the program name/path
-  // is wrapped in double quotes (e.g. `"C:\path\to\app.exe" --flag`).
+  // A quoted program path can contain spaces. Split it with the same
+  // rules as the IPC command line, then rebuild the remaining arguments.
   if expanded_command.starts_with('"') {
-    // Find the closing double quote.
-    let (closing_index, _) =
-      expanded_command.match_indices('"').nth(2).ok_or_else(|| {
-        anyhow::anyhow!(
-          "Shell exec failed for '{command}': command doesn't have an ending `\"`."
-        )
-      })?;
-
-    return Ok((
-      expanded_command[1..closing_index].to_string(),
-      expanded_command[closing_index + 1..].trim().to_string(),
-    ));
+    let parts = split_command_line(&expanded_command)?;
+    let program = parts
+      .first()
+      .context("Shell exec failed: command is empty.")?
+      .clone();
+    return Ok((program, join_command_line(&parts[1..])));
   }
 
   // The first part is the program name if it doesn't contain a slash or
@@ -154,4 +153,20 @@ fn parse_command(
   anyhow::bail!(
     "Shell exec failed for '{command}': program path is not valid."
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn quoted_program_path_is_restored() -> anyhow::Result<()> {
+    let args = vec![
+      r"C:\Program Files\Git\git-bash.exe".to_string(),
+      "--cd=foo".to_string(),
+      "Write-Host \"hi\"".to_string(),
+    ];
+    assert_eq!(split_command_line(&join_shell_command(&args))?, args);
+    Ok(())
+  }
 }
