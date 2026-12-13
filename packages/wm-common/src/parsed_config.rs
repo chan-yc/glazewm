@@ -4,7 +4,7 @@ use wm_platform::{
   RectDelta,
 };
 
-use crate::app_command::InvokeCommand;
+use crate::{app_command::InvokeCommand, TilingLayout};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
@@ -43,6 +43,9 @@ pub struct GapsConfig {
   /// Gap between adjacent windows.
   pub inner_gap: LengthValue,
 
+  /// Visible edge of adjacent windows in an accordion layout.
+  pub accordion_padding: LengthValue,
+
   /// Gap between windows and the screen edge.
   pub outer_gap: RectDelta,
 
@@ -56,6 +59,7 @@ impl Default for GapsConfig {
     GapsConfig {
       scale_with_dpi: true,
       inner_gap: LengthValue::from_px(0),
+      accordion_padding: LengthValue::from_px(30),
       outer_gap: RectDelta::new(
         LengthValue::from_px(0),
         LengthValue::from_px(0),
@@ -70,6 +74,9 @@ impl Default for GapsConfig {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
 pub struct GeneralConfig {
+  /// Layout used for newly activated workspaces.
+  pub default_tiling_layout: TilingLayout,
+
   /// Config for automatically moving the cursor.
   pub cursor_jump: CursorJumpConfig,
 
@@ -101,6 +108,7 @@ pub struct GeneralConfig {
 impl Default for GeneralConfig {
   fn default() -> Self {
     GeneralConfig {
+      default_tiling_layout: TilingLayout::default(),
       cursor_jump: CursorJumpConfig::default(),
       focus_follows_cursor: false,
       toggle_workspace_on_refocus: true,

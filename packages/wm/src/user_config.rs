@@ -57,6 +57,20 @@ impl UserConfig {
     })
   }
 
+  /// Creates a config from an already parsed value.
+  ///
+  /// Used by unit tests that do not read a config file.
+  #[cfg(test)]
+  pub fn from_value(value: ParsedConfig) -> Self {
+    let window_rules_by_event = Self::window_rules_by_event(&value);
+    Self {
+      path: PathBuf::new(),
+      value_str: String::new(),
+      value,
+      window_rules_by_event,
+    }
+  }
+
   /// Reads and validates the user config from the given path.
   ///
   /// Creates a new config file from sample if it doesn't exist.

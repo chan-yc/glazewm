@@ -1,0 +1,138 @@
+# Publishes a Windows installer for this fork.
+#
+# Run it by hand from the Actions tab. Pushing or merging does not start it.
+# Code signing is skipped: the upstream Azure and Apple credentials are not
+# on this fork. The installer is unsigned, so Windows SmartScreen warns
+# before it runs.
+
+name: Release Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_number:
+        type: string
+        description: Version number for the installer (for example, 3.9.0).
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check version number
+        env:
+          VERSION_NUMBER: ${{ inputs.version_number }}
+        run: |
+          if ! [[ "$VERSION_NUMBER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version_number must look like 3.9.0."
+            exit 1
+          fi
+
+  build:
+    needs: validate
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@21dc36fb71dd22e3317045c0c31a3f4249868b17
+        with:
+          targets: ${{ matrix.target }}
+          toolchain: nightly
+
+      - uses: swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3
+        with:
+          shared-key: ${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build
+        env:
+          VERSION_NUMBER: ${{ inputs.version_number }}
+        shell: bash
+        run: cargo build --locked --release --target ${{ matrix.target }} --workspace --features ui_access
+
+      - name: Collect executables
+        shell: bash
+        run: |
+          SOURCE_DIR="target/${{ matrix.target }}/release"
+          UPLOAD_DIR="temp/$SOURCE_DIR"
+          mkdir -p "$UPLOAD_DIR"
+          mv "$SOURCE_DIR"/glazewm{,-cli} \
+            "$SOURCE_DIR"/glazewm{,-cli,-watcher}.exe \
+            "$UPLOAD_DIR/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v6
+        with:
+          if-no-files-found: error
+          name: build-${{ matrix.target }}
+          path: temp
+
+  package:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: build-*
+          merge-multiple: true
+
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 5.0.0
+          wix extension add WixToolset.UI.wixext/5 WixToolset.Util.wixext/5 WixToolset.BootstrapperApplications.wixext/5
+
+      - name: Package
+        env:
+          VERSION: ${{ inputs.version_number }}
+        run: ./resources/scripts/package.ps1 -VersionNumber $env:VERSION
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: package-windows
+          if-no-files-found: error
+          path: out/installer-*
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download installers
+        uses: actions/download-artifact@v8
+        with:
+          name: package-windows
+
+      - name: Rename installers
+        env:
+          VERSION: v${{ inputs.version_number }}
+        run: |
+          mv installer-universal.exe "glazewm-$VERSION.exe"
+          mv installer-arm64.msi "standalone-glazewm-$VERSION-arm64.msi"
+          mv installer-x64.msi "standalone-glazewm-$VERSION-x64.msi"
+
+      - name: Publish release
+        env:
+          VERSION: v${{ inputs.version_number }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$VERSION" \
+            --title "$VERSION" \
+            --generate-notes \
+            "./glazewm-$VERSION.exe#$VERSION for Windows (standard)" \
+            "./standalone-glazewm-$VERSION-arm64.msi#$VERSION for Windows (standalone, arm64)" \
+            "./standalone-glazewm-$VERSION-x64.msi#$VERSION for Windows (standalone, x64)"
