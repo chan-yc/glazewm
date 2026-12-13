@@ -56,10 +56,8 @@ fn move_tiling_window(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  // A one-window accordion beside other tiles is that parent's slot.
-  // Hoist the window into the slot before deciding the move, unless the
-  // move would not change the tree. Flattening first would destroy the
-  // accordion on a move that has nowhere to go.
+  peel_tiles_singleton(&window_to_move)?;
+
   if let Some(accordion) = accordion_slot_beside_siblings(&window_to_move)
   {
     if !accordion_slot_move_changes_tree(&accordion, direction, state)? {
@@ -137,10 +135,26 @@ fn move_tiling_window(
   }
 }
 
-/// A one-window accordion whose parent has other tiling children.
+/// Hoists a window out of a one-child tiles split.
 ///
-/// The accordion is the slot those siblings see. Moves are decided from
-/// that slot, then the window is hoisted into it.
+/// An accordion that still has siblings is left in place, so the
+/// following slot check sees the window as its direct child.
+fn peel_tiles_singleton(window: &TilingWindow) -> anyhow::Result<()> {
+  let Some(split_parent) = window
+    .parent()
+    .and_then(|parent| parent.as_split().cloned())
+  else {
+    return Ok(());
+  };
+  if split_parent.child_count() == 1
+    && split_parent.tiling_layout() != TilingLayout::Accordion
+  {
+    release_singleton_split(&split_parent)?;
+  }
+  Ok(())
+}
+
+/// A one-window accordion whose parent has other tiling children.
 fn accordion_slot_beside_siblings(
   window: &TilingWindow,
 ) -> Option<SplitContainer> {
@@ -747,6 +761,86 @@ mod accordion_tests {
     assert_eq!(accordion.children()[0].id(), window.id());
     assert_eq!(workspace.children()[0].id(), accordion.id());
     assert_eq!(workspace.children()[1].id(), sibling.id());
+    Ok(())
+  }
+
+  /// Moves a window wrapped in a one-child tiles split by the accordion
+  /// slot.
+  #[test]
+  fn move_hoists_tiles_wrapper_before_slot_swap() -> anyhow::Result<()> {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let tiles = SplitContainer::mock()
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let accordion = SplitContainer::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![tiles.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![
+        sibling.clone().into(),
+        accordion.clone().into(),
+      ])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Left,
+      &mut state,
+      &config,
+    )?;
+
+    assert!(accordion.is_detached());
+    assert!(tiles.is_detached());
+    assert_eq!(workspace.children()[0].id(), window.id());
+    assert_eq!(workspace.children()[1].id(), sibling.id());
+    Ok(())
+  }
+
+  /// Keeps the accordion when a wrapped window has nowhere to move.
+  #[test]
+  fn edge_move_keeps_accordion_around_tiles_wrapper() -> anyhow::Result<()>
+  {
+    let (_event_loop, mut state) = mock_wm_state()?;
+    let config =
+      UserConfig::from_value(wm_common::ParsedConfig::default());
+    let sibling = TilingWindow::mock().call();
+    let window = TilingWindow::mock().call();
+    let tiles = SplitContainer::mock()
+      .tiling_containers(vec![window.clone().into()])
+      .call();
+    let accordion = SplitContainer::mock()
+      .tiling_layout(TilingLayout::Accordion)
+      .tiling_containers(vec![tiles.clone().into()])
+      .call();
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![
+        accordion.clone().into(),
+        sibling.clone().into(),
+      ])
+      .call();
+    let _monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    move_window_in_direction(
+      window.clone().into(),
+      &Direction::Left,
+      &mut state,
+      &config,
+    )?;
+
+    assert!(!accordion.is_detached());
+    assert!(tiles.is_detached());
+    assert_eq!(accordion.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(accordion.children()[0].id(), window.id());
+    assert_eq!(workspace.children()[0].id(), accordion.id());
     Ok(())
   }
 

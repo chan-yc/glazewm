@@ -6,7 +6,7 @@ pub trait PositionGetters {
   fn to_rect(&self) -> anyhow::Result<Rect>;
 }
 
-/// Calculates a child's accordion bounds using `AeroSpace`'s edge padding.
+/// Calculates a child's accordion bounds.
 pub fn accordion_rect(
   bounds: &Rect,
   direction: &wm_common::TilingDirection,
@@ -159,8 +159,7 @@ mod tests {
 
   use super::*;
 
-  /// Checks edge and adjacent-child padding against the reference
-  /// algorithm.
+  /// Checks edge and adjacent-child padding.
   #[test]
   fn accordion_padding() {
     let bounds = Rect::from_xy(10, 20, 600, 400);

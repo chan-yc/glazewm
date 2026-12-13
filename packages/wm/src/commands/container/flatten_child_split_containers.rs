@@ -32,8 +32,6 @@ pub fn flatten_child_split_containers(
       if let Some(split_child) = tiling_children[0].as_split() {
         let direction = split_child.tiling_direction();
         let child_layout = split_child.tiling_layout();
-        // A leftover one-child tiles split must not turn an accordion
-        // parent back into tiles. An accordion child still promotes.
         if child_layout == TilingLayout::Accordion
           || parent.tiling_layout() != TilingLayout::Accordion
         {
@@ -97,8 +95,7 @@ pub fn unwrap_singleton_split(
 ///
 /// A one-child accordion is promoted when it is the parent's only tiling
 /// child. When the parent has other tiling children, the accordion stays
-/// attached so the group is not discarded by a move that does not happen
-/// and the siblings do not become an accordion.
+/// attached.
 pub fn release_singleton_split(
   split: &SplitContainer,
 ) -> anyhow::Result<()> {
