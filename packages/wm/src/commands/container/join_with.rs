@@ -4,14 +4,12 @@ use wm_platform::Direction;
 
 use super::{
   attach_container, detach_container, flatten_child_split_containers,
-  set_focused_descendant, wrap_in_split_container,
+  release_singleton_split, set_focused_descendant,
+  wrap_in_split_container,
 };
 use crate::{
   models::{Container, SplitContainer},
-  traits::{
-    CommonGetters, TilingDirectionGetters, TilingSizeGetters,
-    MIN_TILING_SIZE,
-  },
+  traits::{CommonGetters, TilingDirectionGetters, TilingSizeGetters},
   wm_state::WmState,
 };
 
@@ -20,10 +18,9 @@ use crate::{
 ///
 /// The search starts at the window and walks ancestors until a parent on
 /// that axis has a tiled sibling in the requested direction. The neighbor
-/// may be a window or a split. The new group keeps that neighbor's outer
-/// tiling size, and single-child wrappers left by the edit are removed.
-/// Does not cross workspace boundaries or change the currently focused
-/// window.
+/// may be a window or a split. Single-child wrappers left by the edit are
+/// removed. Does not cross workspace boundaries or change the currently
+/// focused window.
 #[allow(clippy::needless_pass_by_value)]
 pub fn join_with(
   container: Container,
@@ -53,6 +50,9 @@ pub fn join_with(
       };
       if let Some(target) = target {
         let outer_size = target.tiling_size();
+        let donor = container
+          .parent()
+          .and_then(|parent| parent.as_split().cloned());
         let split = SplitContainer::new(
           parent.tiling_direction().inverse(),
           window.gaps_config().clone(),
@@ -65,6 +65,9 @@ pub fn join_with(
         };
         attach_container(&container, &split.clone().into(), Some(index))?;
         restore_neighbor_slot(&split, outer_size);
+        if let Some(donor) = donor {
+          release_singleton_split(&donor)?;
+        }
         flatten_join_wrappers(&container)?;
         set_focused_descendant(&container, Some(&split.clone().into()));
         if let Some(focused) = focused {
@@ -87,37 +90,45 @@ pub fn join_with(
   bail!("No tiling windows in the specified direction.")
 }
 
-/// Puts back the neighbor's outer tiling size after the source is
-/// detached.
-///
-/// Detach donates the source window's size to every remaining sibling,
-/// including the new group. That group should keep the slot the neighbor
-/// already occupied. The donated size is given to the group's other
-/// siblings instead. A group with no siblings keeps the full parent.
 fn restore_neighbor_slot(split: &SplitContainer, outer_size: f32) {
   let siblings = split.tiling_siblings().collect::<Vec<_>>();
-  if siblings.is_empty() {
-    return;
-  }
-
-  let donated = split.tiling_size() - outer_size;
-  let available = siblings.iter().fold(0.0, |sum, sibling| {
-    sum + sibling.tiling_size() - MIN_TILING_SIZE
-  });
-  if available <= f32::EPSILON {
-    return;
-  }
-
-  split.set_tiling_size(outer_size);
-  for sibling in &siblings {
-    let factor = (sibling.tiling_size() - MIN_TILING_SIZE) / available;
-    sibling.set_tiling_size(sibling.tiling_size() + factor * donated);
+  let sibling_sizes = siblings
+    .iter()
+    .map(TilingSizeGetters::tiling_size)
+    .collect::<Vec<_>>();
+  let (group_size, restored) =
+    restored_sizes(split.tiling_size(), outer_size, &sibling_sizes);
+  split.set_tiling_size(group_size);
+  for (sibling, size) in siblings.iter().zip(restored) {
+    sibling.set_tiling_size(size);
   }
 }
 
-/// Removes single-child splits created while joining.
+/// Returns the group size and sibling sizes after the group gives back
+/// the space it gained from detach.
 ///
-/// A perpendicular group that still has tiled siblings is left in place.
+/// Siblings receive a share of that space in proportion to their current
+/// size, including a sibling that is already at the minimum.
+fn restored_sizes(
+  group: f32,
+  outer: f32,
+  siblings: &[f32],
+) -> (f32, Vec<f32>) {
+  if siblings.is_empty() {
+    return (group, Vec::new());
+  }
+  let donated = group - outer;
+  let total: f32 = siblings.iter().sum();
+  if donated <= f32::EPSILON || total <= f32::EPSILON {
+    return (group, siblings.to_vec());
+  }
+  let restored = siblings
+    .iter()
+    .map(|size| size + (size / total) * donated)
+    .collect();
+  (outer, restored)
+}
+
 fn flatten_join_wrappers(container: &Container) -> anyhow::Result<()> {
   for ancestor in container.ancestors() {
     if ancestor.as_monitor().is_some() || ancestor.as_root().is_some() {
@@ -146,7 +157,13 @@ mod tests {
     traits::TilingLayoutGetters,
   };
 
-  /// Checks grouping two windows leaves a third outside the stack.
+  #[test]
+  fn minimum_sibling_receives_the_restored_space() {
+    let (group, siblings) = restored_sizes(0.99, 0.49, &[0.01]);
+    assert!((group - 0.49).abs() < 0.001);
+    assert!((siblings[0] - 0.51).abs() < 0.001);
+  }
+
   #[test]
   fn join_with_two_of_three_windows() -> anyhow::Result<()> {
     for (direction, source_index, target_index) in [
@@ -209,7 +226,6 @@ mod tests {
     Ok(())
   }
 
-  /// Checks ancestor traversal and failure without a directional neighbor.
   #[test]
   fn join_with_nested_neighbor_and_boundary() -> anyhow::Result<()> {
     let (_event_loop, mut state) = mock_wm_state()?;
@@ -221,7 +237,10 @@ mod tests {
       .tiling_containers(vec![source.clone().into(), other.clone().into()])
       .call();
     let workspace = Workspace::mock()
-      .tiling_containers(vec![old_split.into(), target.clone().into()])
+      .tiling_containers(vec![
+        old_split.clone().into(),
+        target.clone().into(),
+      ])
       .call();
     let monitor =
       Monitor::mock().workspaces(vec![workspace.clone()]).call();
@@ -231,6 +250,8 @@ mod tests {
       None,
     )?;
     join_with(source.clone().into(), &Direction::Right, &mut state)?;
+    assert!(old_split.is_detached());
+    assert_eq!(other.parent(), Some(workspace.clone().into()));
     assert_eq!(source.parent(), target.parent());
     assert_ne!(source.parent(), other.parent());
     let parent = target.parent();
@@ -244,8 +265,6 @@ mod tests {
     Ok(())
   }
 
-  /// Checks an existing accordion subtree survives joining from a
-  /// singleton split.
   #[test]
   fn join_with_preserves_target_subtree() -> anyhow::Result<()> {
     let (_event_loop, mut state) = mock_wm_state()?;
@@ -288,8 +307,6 @@ mod tests {
     Ok(())
   }
 
-  /// Checks unsupported subjects and floating siblings do not alter the
-  /// tree.
   #[test]
   fn join_with_rejects_non_tiling_and_skips_floating() -> anyhow::Result<()>
   {
@@ -321,7 +338,6 @@ mod tests {
     Ok(())
   }
 
-  /// Skips a floating window placed between two tiled windows.
   #[test]
   fn join_with_skips_floating_between_tiling_windows() -> anyhow::Result<()>
   {
@@ -359,7 +375,6 @@ mod tests {
     Ok(())
   }
 
-  /// Alternating joins do not wrap the same pair in single-child splits.
   #[test]
   fn repeated_join_does_not_nest_single_child_wrappers(
   ) -> anyhow::Result<()> {
