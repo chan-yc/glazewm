@@ -80,8 +80,6 @@ pub async fn start(args: Vec<String>) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Formats monitors with copyable YAML selectors and duplicate-name
-/// warnings.
 fn format_monitors(monitors: &[MonitorDto]) -> anyhow::Result<String> {
   if monitors.is_empty() {
     return Ok("No active monitors.\n".into());
@@ -161,7 +159,6 @@ fn format_monitors(monitors: &[MonitorDto]) -> anyhow::Result<String> {
 mod tests {
   use super::*;
 
-  /// Creates a monitor DTO with only the metadata relevant to formatting.
   fn monitor(
     name: Option<&str>,
     x: i32,
@@ -178,8 +175,6 @@ mod tests {
     }))?)
   }
 
-  /// Lists duplicate patterns, missing names, and zero-based display
-  /// order.
   #[test]
   fn lists_monitor_selectors() -> anyhow::Result<()> {
     let output = format_monitors(&[
@@ -198,7 +193,6 @@ mod tests {
     Ok(())
   }
 
-  /// Emits JSON-quoted YAML patterns that match literal monitor names.
   #[test]
   fn escapes_monitor_name_patterns() -> anyhow::Result<()> {
     let name = "Dell (27)+ [4K] \"Pro\"";

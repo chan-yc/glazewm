@@ -1,30 +1,17 @@
 use std::path::Path;
 
-#[cfg(target_os = "windows")]
 use anyhow::Context;
 #[cfg(target_os = "macos")]
 use shell_util::{CommandOptions, Shell};
+use wm_common::{join_command_line, split_command_line};
 #[cfg(target_os = "windows")]
 use wm_platform::DispatcherExtWindows;
 
 use crate::wm_state::WmState;
 
-/// Joins shell arguments after quote-aware splitting.
-///
-/// Arguments that contain whitespace are quoted again. `parse_command`
-/// uses those quotes to find a program path that contains spaces.
+/// Joins shell arguments so [`split_command_line`] returns the same list.
 pub fn join_shell_command(args: &[String]) -> String {
-  args
-    .iter()
-    .map(|arg| {
-      if arg.contains(char::is_whitespace) {
-        format!("\"{arg}\"")
-      } else {
-        arg.clone()
-      }
-    })
-    .collect::<Vec<_>>()
-    .join(" ")
+  join_command_line(args)
 }
 
 pub fn shell_exec(
@@ -129,10 +116,15 @@ fn parse_command(
   let command_parts =
     expanded_command.split_whitespace().collect::<Vec<_>>();
 
-  // If the command starts with double quotes, then the program name/path
-  // is wrapped in double quotes (e.g. `"C:\path\to\app.exe" --flag`).
-  if let Some((program, args)) = quoted_program(&expanded_command)? {
-    return Ok((program, args));
+  // A quoted program path can contain spaces. Split it with the same
+  // rules as the IPC command line, then rebuild the remaining arguments.
+  if expanded_command.starts_with('"') {
+    let parts = split_command_line(&expanded_command)?;
+    let program = parts
+      .first()
+      .context("Shell exec failed: command is empty.")?
+      .clone();
+    return Ok((program, join_command_line(&parts[1..])));
   }
 
   // The first part is the program name if it doesn't contain a slash or
@@ -163,44 +155,18 @@ fn parse_command(
   )
 }
 
-/// Splits a command whose program path is wrapped in double quotes.
-///
-/// The second quote closes the path. Returns `None` when the command
-/// does not start with a quote.
-fn quoted_program(
-  command: &str,
-) -> anyhow::Result<Option<(String, String)>> {
-  if !command.starts_with('"') {
-    return Ok(None);
-  }
-
-  let Some((closing_index, _)) = command.match_indices('"').nth(1) else {
-    anyhow::bail!(
-      "Shell exec failed for '{command}': command doesn't have an ending `\"`."
-    );
-  };
-
-  Ok(Some((
-    command[1..closing_index].to_string(),
-    command[closing_index + 1..].trim().to_string(),
-  )))
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  /// Quotes a program path that contains spaces after argument splitting.
   #[test]
   fn quoted_program_path_is_restored() -> anyhow::Result<()> {
-    let joined = join_shell_command(&[
+    let args = vec![
       r"C:\Program Files\Git\git-bash.exe".to_string(),
       "--cd=foo".to_string(),
-    ]);
-    assert_eq!(joined, r#""C:\Program Files\Git\git-bash.exe" --cd=foo"#);
-    let (program, args) = quoted_program(&joined)?.expect("No quotes.");
-    assert_eq!(program, r"C:\Program Files\Git\git-bash.exe");
-    assert_eq!(args, "--cd=foo");
+      "Write-Host \"hi\"".to_string(),
+    ];
+    assert_eq!(split_command_line(&join_shell_command(&args))?, args);
     Ok(())
   }
 }

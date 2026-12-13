@@ -277,11 +277,11 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
   let mut current = String::new();
   let mut chars = input.chars();
   let mut in_token = false;
-  let mut quote = None;
+  let mut quote: Option<Quote> = None;
 
   while let Some(ch) = chars.next() {
     match quote {
-      Some('\'') => {
+      Some(Quote::Single) => {
         if ch == '\'' {
           quote = None;
         } else {
@@ -289,7 +289,7 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
         }
         in_token = true;
       }
-      Some('"') => {
+      Some(Quote::Double) => {
         if ch == '\\' {
           match chars.next() {
             Some(escaped @ ('"' | '\\')) => current.push(escaped),
@@ -306,15 +306,17 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
         }
         in_token = true;
       }
-      Some(_) => anyhow::bail!("Unclosed quote in command."),
       None => {
         if ch.is_whitespace() {
           if in_token {
             args.push(std::mem::take(&mut current));
             in_token = false;
           }
-        } else if ch == '"' || ch == '\'' {
-          quote = Some(ch);
+        } else if ch == '"' {
+          quote = Some(Quote::Double);
+          in_token = true;
+        } else if ch == '\'' {
+          quote = Some(Quote::Single);
           in_token = true;
         } else {
           current.push(ch);
@@ -331,6 +333,12 @@ pub fn split_command_line(input: &str) -> anyhow::Result<Vec<String>> {
     args.push(current);
   }
   Ok(args)
+}
+
+/// The quote that is currently open while splitting a command.
+enum Quote {
+  Single,
+  Double,
 }
 
 /// Joins arguments so [`split_command_line`] returns the same list.
@@ -542,7 +550,6 @@ pub struct InvokeUpdateWorkspaceConfig {
 mod tests {
   use super::*;
 
-  /// Keeps a monitor-selector list as one argument.
   #[test]
   fn quoted_binding_reaches_the_parser() -> anyhow::Result<()> {
     for command in [

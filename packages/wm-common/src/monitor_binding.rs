@@ -19,7 +19,6 @@ enum RawBinding {
 impl TryFrom<RawBinding> for MonitorBinding {
   type Error = String;
 
-  /// Rejects empty preference lists.
   fn try_from(value: RawBinding) -> Result<Self, Self::Error> {
     match value {
       RawBinding::Single(selector) => Ok(Self::Single(selector)),
@@ -53,7 +52,6 @@ enum RawSelector {
 impl TryFrom<RawSelector> for MonitorSelector {
   type Error = regex::Error;
 
-  /// Compiles friendly-name patterns once, during deserialization.
   fn try_from(value: RawSelector) -> Result<Self, Self::Error> {
     match value {
       RawSelector::Index(index) => Ok(Self::Index(index)),
@@ -70,7 +68,6 @@ impl TryFrom<RawSelector> for MonitorSelector {
 }
 
 impl From<MonitorSelector> for RawSelector {
-  /// Preserves the scalar representation used in configuration and IPC.
   fn from(value: MonitorSelector) -> Self {
     match value {
       MonitorSelector::Index(index) => Self::Index(index),
@@ -84,7 +81,6 @@ impl From<MonitorSelector> for RawSelector {
 }
 
 impl PartialEq for MonitorSelector {
-  /// Compares selectors by their configuration representation.
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Index(left), Self::Index(right)) => left == right,
@@ -101,11 +97,6 @@ impl PartialEq for MonitorSelector {
 
 impl MonitorBinding {
   /// Resolves preferences against monitors ordered from left to right.
-  ///
-  /// Each tuple is the friendly name and system-primary status. `None`
-  /// means the name is unknown, which is different from a confirmed
-  /// non-match. A pattern that cannot be decided because a name is
-  /// unknown does not fall through to later selectors.
   ///
   /// `secondary` matches only when exactly two monitors are connected and
   /// one of them is primary. Returns `None` when no selector matches.
@@ -135,15 +126,17 @@ impl MonitorBinding {
         }
         MonitorSelector::Secondary => None,
         MonitorSelector::Pattern(pattern) => {
-          let matched = monitors.iter().position(|(name, _)| {
-            name.is_some_and(|name| {
-              !name.is_empty() && pattern.is_match(name)
-            })
-          });
-          if matched.is_none()
-            && monitors.iter().any(|(name, _)| name.is_none())
-          {
-            return None;
+          let mut matched = None;
+          for (index, (name, _)) in monitors.iter().enumerate() {
+            match name {
+              Some(name) if !name.is_empty() && pattern.is_match(name) => {
+                matched = Some(index);
+                break;
+              }
+              // An earlier unknown name may be the real match.
+              None => return None,
+              Some(_) => {}
+            }
           }
           matched
         }
@@ -161,7 +154,6 @@ impl MonitorBinding {
 mod tests {
   use super::*;
 
-  /// Checks scalar compatibility, ordered matching, and topology changes.
   #[test]
   fn resolves_preferences() -> anyhow::Result<()> {
     let monitors = [
@@ -223,10 +215,18 @@ mod tests {
       fallback.resolve(&[(Some("Other"), false), (Some("Laptop"), true)]),
       Some(1)
     );
+    let dell: MonitorBinding = serde_json::from_str(r#""Dell""#)?;
+    assert_eq!(
+      dell.resolve(&[(None, false), (Some("Dell"), false)]),
+      None
+    );
+    assert_eq!(
+      dell.resolve(&[(Some("Dell"), false), (None, false)]),
+      Some(0)
+    );
     Ok(())
   }
 
-  /// Rejects malformed selectors and empty preference lists.
   #[test]
   fn rejects_invalid_bindings() {
     for input in ["[]", "-1", "1.5", "true", r#""[""#, "[[0]]"] {

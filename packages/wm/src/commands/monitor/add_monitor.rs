@@ -47,9 +47,6 @@ pub fn reconcile_workspace_bindings(
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let monitors = state.monitors();
-  // An earlier move can take the displayed slot. Remember who was on
-  // screen before any move, so each of those workspaces is shown again
-  // on its destination. A later config entry wins when two share one.
   let displayed_before = monitors
     .iter()
     .filter_map(Monitor::displayed_workspace)
@@ -71,9 +68,6 @@ pub fn reconcile_workspace_bindings(
         .monitor()
         .is_some_and(|parent| parent.id() == monitor.id())
       {
-        // A later config entry that was already visible must reclaim the
-        // screen after an earlier move hid it. Skipping the move is not
-        // enough.
         if displayed_before.contains(&existing_workspace.id()) {
           show_previously_displayed(&existing_workspace, &monitor, state);
         }
@@ -97,9 +91,6 @@ pub fn reconcile_workspace_bindings(
     }
   }
 
-  // Fill empty monitors only after all moves, including swaps, are done.
-  // A missing unbound workspace must not skip redraw of the monitors that
-  // already moved.
   for monitor in monitors {
     if monitor.child_count() == 0 {
       if let Err(error) =
@@ -116,10 +107,6 @@ pub fn reconcile_workspace_bindings(
   Ok(())
 }
 
-/// Shows `workspace` on `monitor` without moving it or the root focus.
-///
-/// The workspace that was on screen is queued for redraw so its windows
-/// are hidden. Does nothing when `workspace` is already displayed.
 fn show_previously_displayed(
   workspace: &Workspace,
   monitor: &Monitor,
@@ -145,16 +132,6 @@ fn show_previously_displayed(
 
 // TODO: Move to its own file once `swap-workspace` PR is merged.
 // Ref: https://github.com/glzr-io/glazewm/pull/980.
-/// Moves a workspace onto `target_monitor`.
-///
-/// `move_container_within_tree` can focus the destination monitor when
-/// the origin is earlier in the root focus order. That order is restored
-/// afterwards. `was_displayed` must be the workspace's state before this
-/// reconciliation pass, not after an earlier move in the same pass. When
-/// it is true, the workspace becomes the one shown on the destination.
-/// Otherwise the destination's displayed workspace stays unchanged. The
-/// workspace that loses the screen is queued for redraw. Empty-monitor
-/// recovery is left to the caller.
 pub fn move_workspace_to_monitor(
   workspace: &Workspace,
   target_monitor: &Monitor,
@@ -190,8 +167,6 @@ pub fn move_workspace_to_monitor(
     );
   }
 
-  // The end ancestor is the workspace, so the root order restored above
-  // is left alone.
   if was_displayed {
     let focused = workspace.clone().into();
     set_focused_descendant(&focused, Some(&focused));

@@ -397,7 +397,6 @@ mod tests {
     test_utils::mock_wm_state,
   };
 
-  /// Follows monitor identity through reordering, fallback, and return.
   #[test]
   #[allow(clippy::too_many_lines)]
   fn monitor_bindings_follow_preferences() -> anyhow::Result<()> {
@@ -510,7 +509,6 @@ mod tests {
     Ok(())
   }
 
-  /// Swaps the only workspaces without requiring a temporary replacement.
   #[test]
   fn monitor_bindings_swap_without_spare_workspaces() -> anyhow::Result<()>
   {
@@ -547,7 +545,6 @@ mod tests {
     Ok(())
   }
 
-  /// Keeps the focused monitor when a displayed workspace moves.
   #[test]
   fn move_keeps_root_focus_and_redraws_previous_workspace(
   ) -> anyhow::Result<()> {
@@ -638,7 +635,6 @@ mod tests {
     Ok(())
   }
 
-  /// Accepts old numeric YAML and rejects invalid patterns before use.
   #[test]
   fn monitor_binding_yaml_validation() -> anyhow::Result<()> {
     let workspace: WorkspaceConfig =

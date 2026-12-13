@@ -109,7 +109,6 @@ impl WmState {
     // Get the originally focused window when the WM was started.
     let focused_window = self.dispatcher.focused_window().ok();
 
-    // Discover all monitors before resolving workspace preferences.
     for native_display in self.dispatcher.sorted_displays()? {
       if let Ok(native_properties) =
         NativeMonitorProperties::try_from(&native_display)

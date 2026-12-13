@@ -16,10 +16,6 @@ use crate::{
 
 /// Updates one workspace and, when a monitor selector is included,
 /// reapplies bindings until the config file is reloaded.
-///
-/// A rename is written into the parsed config immediately. A later
-/// reconcile would otherwise treat the old `keep_alive` name as missing
-/// and activate a second workspace.
 pub fn update_workspace_config(
   workspace: &Workspace,
   state: &mut WmState,
@@ -74,15 +70,16 @@ pub fn update_workspace_config(
     config,
   )?;
 
-  if updated_config.name != current_config.name {
-    if let Some(saved) = config
-      .value
-      .workspaces
-      .iter_mut()
-      .find(|saved| saved.name == current_config.name)
-    {
+  if let Some(saved) = config
+    .value
+    .workspaces
+    .iter_mut()
+    .find(|saved| saved.name == current_config.name)
+  {
+    if updated_config.name != current_config.name {
       saved.name.clone_from(&updated_config.name);
     }
+    saved.keep_alive = updated_config.keep_alive;
   }
 
   if new_config.bind_to_monitor.is_some() {
@@ -114,11 +111,6 @@ pub fn update_workspace_config(
   Ok(())
 }
 
-/// Moves a workspace that is not stored in the parsed config.
-///
-/// Other bindings are left alone. If the origin monitor is emptied, a
-/// replacement workspace is activated. A failure to find one is logged
-/// and does not fail the command.
 fn move_unbound_workspace(
   workspace: &Workspace,
   binding: &MonitorBinding,

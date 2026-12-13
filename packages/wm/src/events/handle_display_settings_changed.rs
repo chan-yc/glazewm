@@ -42,6 +42,11 @@ pub fn handle_display_settings_changed(
   for (display, properties) in displays {
     match find_matching_monitor(&pending_monitors, &properties) {
       Some((monitor, index)) => {
+        let mut properties = properties;
+        if properties.friendly_name.is_none() {
+          properties.friendly_name =
+            monitor.native_properties().friendly_name;
+        }
         update_monitor(monitor, &display, properties, state)?;
         pending_monitors.remove(index);
       }
@@ -76,9 +81,6 @@ pub fn handle_display_settings_changed(
   sort_monitors(&state.root_container)?;
 
   // USB and other non-topology events also raise this notification.
-  // Rebinding on those events would snap a manually moved workspace back
-  // and can hide its windows. Reload and real topology changes still
-  // reconcile.
   if monitor_topology(&state.monitors()) != topology_before {
     if let Err(error) = reconcile_workspace_bindings(state, config) {
       tracing::warn!(%error, "Failed to reconcile workspace bindings.");
@@ -126,10 +128,6 @@ pub fn handle_display_settings_changed(
   Ok(())
 }
 
-/// Identity, position, and primary role of the current monitors.
-///
-/// Friendly names are excluded so a transient name lookup does not count
-/// as a topology change.
 fn monitor_topology(
   monitors: &[Monitor],
 ) -> Vec<(String, i32, i32, bool)> {
