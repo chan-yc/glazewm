@@ -1,5 +1,12 @@
 > This is a personal fork of [glzr-io/glazewm](https://github.com/glzr-io/glazewm). Use that repository for the official project. This fork is for personal use.
 
+**Install on Windows.** Open PowerShell as administrator. These commands download the latest release of this fork. The installer is unsigned, so Windows may warn before it runs.
+
+```powershell
+gh release download --repo chan-yc/glazewm --pattern "*x64.msi" --output glazewm.msi
+msiexec /i .\glazewm.msi /qn
+```
+
 **Accordion layout.** `layout accordion` stacks the parent of the focused tiled window so one window is visible.
 
 ```powershell
