@@ -11,8 +11,7 @@ use crate::{
   },
   events::update_floating_window_position,
   models::{
-    DirectionContainer, NonTilingWindow, SplitContainer, TilingContainer,
-    WindowContainer,
+    DirectionContainer, NonTilingWindow, SplitContainer, WindowContainer,
   },
   traits::{
     CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
@@ -204,20 +203,29 @@ fn drop_as_tiling_window(
     );
   }
 
-  let nearest_container = target_parent
+  let containers = target_parent
     .children()
     .into_iter()
     .filter_map(|container| container.as_tiling_container().ok())
-    .try_fold(None, |acc: Option<TilingContainer>, container| match acc {
-      Some(acc) => {
-        let is_nearer = acc.to_rect()?.distance_to_point(&mouse_pos)
-          < container.to_rect()?.distance_to_point(&mouse_pos);
-
-        anyhow::Ok(Some(if is_nearer { acc } else { container }))
-      }
-      None => Ok(Some(container)),
-    })?
+    .collect::<Vec<_>>();
+  let rects = containers
+    .iter()
+    .map(PositionGetters::to_rect)
+    .collect::<anyhow::Result<Vec<_>>>()?;
+  let focused_index = target_parent
+    .child_focus_order()
+    .find_map(|child| child.as_tiling_container().ok())
+    .and_then(|focused| {
+      containers
+        .iter()
+        .position(|container| container.id() == focused.id())
+    });
+  let nearest_index = drop_target_index(&rects, focused_index, &mouse_pos)
     .context("No nearest container.")?;
+  let nearest_container = containers
+    .get(nearest_index)
+    .context("No nearest container.")?
+    .clone();
 
   let tiling_direction = target_parent.tiling_direction();
   let drop_position =
@@ -284,6 +292,44 @@ fn drop_as_tiling_window(
   Ok(moved_window)
 }
 
+/// Picks the tiling child a dragged window attaches to.
+///
+/// A rect that contains the pointer wins over a merely nearer one.
+/// Several containing rects defer to the focused child. A distance tie
+/// keeps the later child.
+fn drop_target_index(
+  rects: &[Rect],
+  focused_index: Option<usize>,
+  mouse_pos: &Point,
+) -> Option<usize> {
+  let containing = rects
+    .iter()
+    .enumerate()
+    .filter(|(_, rect)| rect.contains_point(mouse_pos))
+    .map(|(index, _)| index)
+    .collect::<Vec<_>>();
+
+  if let Some(focused_index) = focused_index {
+    if containing.contains(&focused_index) {
+      return Some(focused_index);
+    }
+  }
+  if containing.len() == 1 {
+    return containing.first().copied();
+  }
+
+  let pool = if containing.is_empty() {
+    (0..rects.len()).collect::<Vec<_>>()
+  } else {
+    containing
+  };
+  pool.into_iter().rev().min_by(|&left, &right| {
+    rects[left]
+      .distance_to_point(mouse_pos)
+      .total_cmp(&rects[right].distance_to_point(mouse_pos))
+  })
+}
+
 /// Represents where the window was dropped over another.
 #[derive(Debug, Clone, PartialEq)]
 enum DropPosition {
@@ -315,5 +361,44 @@ fn drop_position(mouse_pos: &Point, rect: &Rect) -> DropPosition {
     } else {
       DropPosition::Top
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_platform::{Point, Rect};
+
+  use super::drop_target_index;
+
+  fn accordion_rects() -> Vec<Rect> {
+    vec![
+      Rect::from_ltrb(0, 0, 570, 400),
+      Rect::from_ltrb(30, 0, 570, 400),
+      Rect::from_ltrb(30, 0, 600, 400),
+    ]
+  }
+
+  #[test]
+  fn exposed_edge_selects_the_window_that_contains_the_pointer() {
+    let rects = accordion_rects();
+
+    assert_eq!(
+      drop_target_index(&rects, Some(1), &Point { x: 10, y: 200 }),
+      Some(0)
+    );
+    assert_eq!(
+      drop_target_index(&rects, Some(1), &Point { x: 590, y: 200 }),
+      Some(2)
+    );
+  }
+
+  #[test]
+  fn overlap_selects_the_focused_window() {
+    let rects = accordion_rects();
+
+    assert_eq!(
+      drop_target_index(&rects, Some(1), &Point { x: 300, y: 200 }),
+      Some(1)
+    );
   }
 }

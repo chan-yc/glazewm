@@ -47,8 +47,6 @@ fn toggle_window_direction(
     .direction_container()
     .context("No direction container.")?;
 
-  // If the window is an only child, change its workspace direction,
-  // keep a one-window accordion, or flatten a redundant tiles split.
   if tiling_window.tiling_siblings().count() == 0 {
     return match parent {
       DirectionContainer::Workspace(workspace) => {
@@ -74,7 +72,6 @@ fn toggle_window_direction(
             return Ok(direction_parent);
           }
 
-          // Keep the one-window group beside its tiled siblings.
           split_container.set_tiling_direction(
             split_container.tiling_direction().inverse(),
           );

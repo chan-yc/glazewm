@@ -286,21 +286,10 @@ fn stacking_z_order(
   }
 }
 
-/// Orders accordion windows front-to-back after positions are applied.
-///
-/// The position pass walks oldest-focus first. Inserting each accordion
-/// window after its predecessor during that walk moves the predecessor
-/// again, so the focused window ends underneath. This plan walks each
-/// outermost accordion from most recently focused to oldest. The front
-/// window always uses the bring-to-front stacking rule. On an ordinary
-/// redraw that rule is `AfterWindow` of the workspace focus, so a focused
-/// floating or fullscreen window stays above the stack. `Normal` would
-/// clear `HWND_TOPMOST` and raise the stack over that window. Each older
-/// window is placed directly below the previous one.
+/// Orders accordion windows front-to-back.
 ///
 /// # Platform-specific
 ///
-/// * Windows: applied with `set_z_order` after the position pass.
 /// * macOS: ignored. There is no public API that can stack these windows,
 ///   so overlap follows the system order.
 #[cfg(any(target_os = "windows", test))]
@@ -341,9 +330,6 @@ fn accordion_z_order_plan<'a>(
 }
 
 /// Whether this accordion window is on the workspace currently shown.
-///
-/// `set_z_order` uses `SWP_SHOWWINDOW`. Restacking a window whose
-/// workspace was just hidden would show it again after `SW_HIDE`.
 #[cfg(any(target_os = "windows", test))]
 fn accordion_restack_applies(window: &WindowContainer) -> bool {
   window
@@ -357,7 +343,6 @@ fn accordion_restack_applies(window: &WindowContainer) -> bool {
 ///
 /// # Platform-specific
 ///
-/// * Windows: each step calls `set_z_order` with no move and no resize.
 /// * macOS: not called. See [`accordion_z_order_plan`].
 #[cfg(target_os = "windows")]
 fn apply_accordion_z_order(windows: &[&WindowContainer]) {
@@ -430,8 +415,6 @@ fn redraw_containers(
       .map(|(_, hide_corner)| hide_corner)
       .context("Monitor not found in hide corner map.")?;
 
-    // Accordion chains are restacked after this loop. Applying
-    // `AfterWindow` while walking oldest-first moves the predecessor.
     let z_order = stacking_z_order(window, should_bring_to_front);
 
     // Set the z-order of the window.
@@ -519,7 +502,6 @@ fn redraw_containers(
     }
   }
 
-  // The position pass has finished, so predecessors no longer move.
   #[cfg(target_os = "windows")]
   apply_accordion_z_order(&windows_to_update);
 
@@ -925,7 +907,6 @@ mod tests {
       ])
       .call();
 
-    // Focus last, then middle, then first, so first is most recent.
     set_focused_descendant(&last.clone().into(), None);
     set_focused_descendant(&middle.clone().into(), None);
     set_focused_descendant(&first.clone().into(), None);

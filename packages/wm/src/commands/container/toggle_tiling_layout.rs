@@ -82,8 +82,6 @@ pub fn apply_layout(
     .find(|resolved| *resolved != current)
     .unwrap_or(current.clone());
 
-  // Update direction before emitting so a combined change reports the
-  // new layout in both event payloads.
   if resolved.1 != current.1 {
     target.set_tiling_direction(resolved.1.clone());
   }

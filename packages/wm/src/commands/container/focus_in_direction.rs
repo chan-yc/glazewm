@@ -19,8 +19,6 @@ pub fn focus_in_direction(
 ) -> anyhow::Result<()> {
   let focus_target = match origin_container {
     Container::TilingWindow(_) => {
-      // If a suitable focus target isn't found in the current workspace,
-      // attempt to find a workspace in the given direction.
       tiling_focus_target(origin_container, direction)?.map_or_else(
         || {
           if wrap_around_workspace {
