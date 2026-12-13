@@ -1,43 +1,54 @@
+> [!IMPORTANT]
 > This is a personal fork of [glzr-io/glazewm](https://github.com/glzr-io/glazewm). Use that repository for the official project. This fork is for personal use.
+>
+> **Install on Windows**
+> 
+> Open PowerShell as administrator. These commands download the latest release of this fork. The installer is unsigned, so Windows may warn before it runs.
+>
+> ```powershell
+> gh release download --repo chan-yc/glazewm --pattern "*x64.msi" --output glazewm.msi
+> msiexec /i .\glazewm.msi /qn
+> ```
+> 
+> **Accordion layout**
+>
+> `layout accordion` stacks the parent of the focused tiled window so one window is visible.
+> 
+> ```powershell
+> glazewm command layout accordion
+> ```
+> 
+> `focus --direction down --wrap-around-workspace` stays in the current workspace when that direction has no neighbor. Pass `--direction` with that flag.
+> 
+> Set the exposed edge with `gaps.accordion_padding`. The default is `30px`.
+> 
+> **Join with a neighbor**
+>
+> `join-with right` groups the focused tiled window with the tiled neighbor on that side.
+> 
+> ```powershell
+> glazewm command join-with right
+> ```
+> 
+> **Monitor binding.**
+>
+> `bind_to_monitor` takes an index, `main`, `secondary`, a case-insensitive name pattern, or a list. The first match is used.
+> 
+> ```yaml
+> bind_to_monitor: ["^DELL P2725D$", main]
+> ```
+> 
+> `secondary` applies only when two monitors are connected and one of them is primary.
+> 
+> `glazewm list-monitors` prints each index and a pattern you can paste. When a connected monitor has no friendly name, a pattern does not use the next selector.
+> 
+> Quote a list that contains a space so it stays one argument.
+> 
+> ```powershell
+> glazewm command update-workspace-config --bind-to-monitor "[office, main]"
+> ```
 
-**Install on Windows.** Open PowerShell as administrator. These commands download the latest release of this fork. The installer is unsigned, so Windows may warn before it runs.
-
-```powershell
-gh release download --repo chan-yc/glazewm --pattern "*x64.msi" --output glazewm.msi
-msiexec /i .\glazewm.msi /qn
-```
-
-**Accordion layout.** `layout accordion` stacks the parent of the focused tiled window so one window is visible.
-
-```powershell
-glazewm command layout accordion
-```
-
-`focus --direction down --wrap-around-workspace` stays in the current workspace when that direction has no neighbor. Pass `--direction` with that flag.
-
-Set the exposed edge with `gaps.accordion_padding`. The default is `30px`.
-
-**Join with a neighbor.** `join-with right` groups the focused tiled window with the tiled neighbor on that side.
-
-```powershell
-glazewm command join-with right
-```
-
-**Monitor binding.** `bind_to_monitor` takes an index, `main`, `secondary`, a case-insensitive name pattern, or a list. The first match is used.
-
-```yaml
-bind_to_monitor: ["^DELL P2725D$", main]
-```
-
-`secondary` applies only when two monitors are connected and one of them is primary.
-
-`glazewm list-monitors` prints each index and a pattern you can paste. When a connected monitor has no friendly name, a pattern does not use the next selector.
-
-Quote a list that contains a space so it stays one argument.
-
-```powershell
-glazewm command update-workspace-config --bind-to-monitor "[office, main]"
-```
+<br/>
 
 <div align="center">
 
