@@ -1,3 +1,7 @@
+> Personal fork of [glzr-io/glazewm](https://github.com/glzr-io/glazewm). Use that repository for the official project. This fork is for personal use.
+>
+> It adds accordion layouts, `join-with`, and named monitor bindings. The commands are documented with the other config options below.
+
 <div align="center">
 
 > V3 is finally out - check out the changelog [here](https://github.com/glzr-io/GlazeWM/releases) 🔥
@@ -58,108 +62,6 @@ choco install glazewm
 scoop bucket add extras
 scoop install extras/glazewm
 ```
-
-## Accordion Stacks
-
-Directional focus can wrap within the current workspace:
-
-```shell
-glazewm command focus --direction down --wrap-around-workspace
-```
-
-This opt-in flag selects the opposite tiled edge when no neighbor exists,
-including in nested accordion groups, instead of crossing to another monitor.
-Without the flag, existing focus behavior is unchanged. The flag requires
-`--direction` and cannot be combined with other focus targets. Floating-window
-navigation is unchanged; tiled navigation skips floating windows. An empty
-workspace stays focused, and a lone tiled window wraps to itself.
-
-Accordion layouts overlap tiled windows, exposing the edges of neighboring
-windows. Horizontal accordions use left/right navigation; vertical accordions
-use up/down navigation. Focus and move use the existing directional commands.
-
-```powershell
-glazewm command layout accordion
-glazewm command layout h_accordion
-glazewm command layout v_accordion
-glazewm command layout tiles accordion
-glazewm command layout --root tiles accordion
-```
-
-`layout` changes the focused tiling window's parent container in place. Use
-`--root` to change the workspace instead, or `command --id <container-id>` to
-target a specific window, split, or workspace. Floating windows are rejected
-unless `--root` is supplied. Empty workspaces can also be targeted.
-
-Descriptions are `tiles`, `accordion`, `horizontal`, `vertical`, `h_tiles`,
-`v_tiles`, `h_accordion`, and `v_accordion`. With multiple descriptions, the
-first description that does not match the current layout is applied. An
-orientation-only description preserves the layout, and a layout-only
-description preserves orientation. Existing `set-tiling-layout` and
-`toggle-tiling-layout` commands are also available.
-
-```yaml
-general:
-  default_tiling_layout: 'tiles'
-gaps:
-  accordion_padding: '30px'
-keybindings:
-  - commands: ['layout tiles accordion']
-    bindings: ['alt+a']
-  - commands: ['layout horizontal vertical']
-    bindings: ['alt+shift+a']
-```
-
-The default applies when a workspace is activated; config reload does not
-replace the layout of an existing workspace. Padding follows `scale_with_dpi`
-and accepts the same length units as other gaps. Accordion children do not
-use `inner_gap`. Their stored tile proportions are preserved when switching
-layouts. Resizing skips accordion parents and selects the nearest tiled
-ancestor with the requested orientation; without one, resizing is a no-op.
-
-Nested stacks use the existing split tree. `toggle-tiling-direction` on a
-window that has tiled siblings still creates an inverse split. A one-window
-accordion keeps its layout: toggling direction changes that accordion's
-orientation, and if it is the only tiled child of its parent the layout is
-promoted onto the parent. Use `layout horizontal` or `layout vertical` to
-change a multi-window stack's orientation without creating a split.
-Workspace and split IPC DTOs expose `tilingLayout`, and layout changes emit
-`tiling_layout_changed` events. When direction and layout change together,
-both events describe the container after both updates.
-
-On Windows, accordion windows are restacked after positions are applied,
-most recently focused first, so the focused window stays above the rest of
-its stack. The front window is placed under the workspace focus when that
-focus is outside the stack, including a floating or fullscreen window.
-Windows on a workspace that is not displayed are left hidden. macOS has no
-public window z-order API, so those windows keep the system order.
-
-For a development instance, run `resources/scripts/test-accordion.ps1
--WorkspaceId <id>` against a workspace containing exactly two direct tiled
-windows. This checks IPC geometry, cycling, and root targeting, then restores
-the original layout. It does not check z-order. Supply `-Padding` for the
-effective pixel padding if it differs from 30. Native overlap, focus, and
-mixed-DPI behavior should also be checked on the desktop.
-
-Use `join-with left|down|up|right` to group the focused tiled window with
-its nearest directional neighbor. The search walks ancestor containers
-without crossing workspace boundaries. The neighbor may itself be a split;
-its contents, layout, and outer size are preserved. Joining creates a new
-tiled group perpendicular to its parent and keeps focus unchanged. Floating
-windows are skipped. A missing neighbor returns an error without changing
-the tree. Repeating the command does not wrap the same pair in an extra
-single-child split.
-
-For two stacked windows and one separate window, focus one of the pair:
-
-```powershell
-glazewm command join-with right
-glazewm command layout accordion
-```
-
-These commands can also be combined in a keybinding, for example
-`commands: ['join-with right', 'layout accordion']`. To move a window out
-of the group, use the existing directional move commands.
 
 ## Contributing
 
@@ -242,6 +144,18 @@ keybindings:
   # workspace + focus workspace).
   - commands: ["move --workspace 1", "focus --workspace 1"]
     bindings: ["alt+shift+1"]
+```
+
+`layout` changes the parent of the focused tiled window. `layout accordion` stacks that group so one window is visible. `join-with right` groups the focused window with the tiled neighbor on that side. `focus --direction down --wrap-around-workspace` stays inside the workspace when that direction has no neighbor. The flag requires `--direction`.
+
+```yaml
+keybindings:
+  - commands: ["layout accordion"]
+    bindings: ["alt+a"]
+  - commands: ["join-with right", "layout accordion"]
+    bindings: ["alt+shift+a"]
+  - commands: ["focus --direction down --wrap-around-workspace"]
+    bindings: ["alt+down"]
 ```
 
 **Full list of keys that can be used for keybindings:**
@@ -328,6 +242,9 @@ gaps:
   # Gap between adjacent windows.
   inner_gap: "20px"
 
+  # Padding between overlapping windows in an accordion.
+  accordion_padding: "30px"
+
   # Gap between windows and the screen edge.
   outer_gap:
     top: "20px"
@@ -352,66 +269,17 @@ workspaces:
     display_name: "Work"
 
     # Optionally force the workspace on a specific monitor if it exists.
-    # 0 is your leftmost screen, 1 is the next one to the right, and so on.
+    # A number is an index from the left. `main` is the primary monitor.
+    # `secondary` is the other monitor when exactly two are connected and
+    # one is primary. Any other string is a case-insensitive name pattern.
+    # A list tries each selector in order.
     bind_to_monitor: 0
 
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
 ```
 
-`bind_to_monitor` accepts a single selector or a non-empty ordered list.
-Selectors are tried in order. The first match wins. If nothing matches, a
-new workspace activates on the focused monitor and an already active
-workspace stays where it is.
-
-- A number is a zero-based index from left to right, then top to bottom.
-- `main` is the primary monitor from system settings.
-- `secondary` is the non-primary monitor, only when exactly two monitors
-  are connected and one of them is primary. It is not used when neither
-  monitor is primary.
-- Any other string is a case-insensitive regular expression against the
-  monitor's friendly name. It is not anchored, so `dell` matches
-  `Dell U2724D`. Quote a literal name from `glazewm list-monitors`, which
-  prints `^escaped-name$`. `main` and `secondary` cannot be used as exact
-  names. A quoted `"0"` is a pattern, not index 0. Invalid patterns and
-  empty lists are configuration errors.
-
-An unknown friendly name is not a confirmed miss. If a pattern cannot be
-decided because a connected monitor has no name, later selectors in that
-list are not used and the workspace is left in place. A name that is
-present and does not match does fall through. `list-monitors` prints
-`friendly name unavailable` when a display has no name. On Windows,
-`deviceName` (for example `\\.\DISPLAY1`) is the adapter name and is not
-used by patterns.
-
-```yaml
-workspaces:
-  - name: "1"
-    bind_to_monitor: main
-    keep_alive: true
-  - name: "Z"
-    bind_to_monitor: ['^DELL P2725D$', 'LG.*', main]
-    keep_alive: true
-```
-
-Bindings are applied on startup and when the config is reloaded. They are
-also applied after a real monitor change: a display is added or removed,
-the left-to-right order changes, or the primary monitor changes. Other
-display-setting events, such as plugging in a USB device, do not move
-workspaces. A workspace you moved by hand therefore stays put until the
-next reload or real monitor change.
-
-`glazewm query monitors` keeps its JSON output, including `friendlyName`
-and `isPrimary`. `UserConfigChanged` can emit `bindToMonitor` as a number,
-a string, or an array. Clients that only accept a number need to handle
-the new forms.
-
-`update-workspace-config --bind-to-monitor` accepts the same YAML selector
-text, for example `0`, `main`, or `[office, main]`. A list that contains a
-space has to be one quoted argument, such as `--bind-to-monitor "[office, main]"`.
-Keybindings and IPC keep those quotes together. The running config is
-updated and bindings are applied immediately. Reloading the config file
-replaces that change.
+`glazewm list-monitors` prints each index, which monitor is primary, and a name pattern you can paste into `bind_to_monitor`. If a connected monitor has no friendly name yet, a pattern does not fall through to the next selector. `update-workspace-config --bind-to-monitor` takes the same text. A list that contains a space has to be one quoted argument, for example `--bind-to-monitor "[office, main]"`.
 
 ### Config: Window rules
 
