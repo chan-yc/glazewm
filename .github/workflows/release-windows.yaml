@@ -1,9 +1,8 @@
 # Publishes a Windows installer for this fork.
 #
 # Run it by hand from the Actions tab. Pushing or merging does not start it.
-# Code signing is skipped: the upstream Azure and Apple credentials are not
-# on this fork. The installer is unsigned, so Windows SmartScreen warns
-# before it runs.
+# This fork does not have the upstream signing credentials. Build without
+# UIAccess so the unsigned application can launch on Windows.
 
 name: Release Windows
 
@@ -60,7 +59,7 @@ jobs:
         env:
           VERSION_NUMBER: ${{ inputs.version_number }}
         shell: bash
-        run: cargo build --locked --release --target ${{ matrix.target }} --workspace --features ui_access
+        run: cargo build --locked --release --target ${{ matrix.target }} --workspace
 
       - name: Collect executables
         shell: bash
@@ -98,7 +97,7 @@ jobs:
       - name: Package
         env:
           VERSION: ${{ inputs.version_number }}
-        run: ./resources/scripts/package.ps1 -VersionNumber $env:VERSION
+        run: ./resources/scripts/package.ps1 -VersionNumber $env:VERSION -RequireBuildArtifacts
 
       - uses: actions/upload-artifact@v6
         with:

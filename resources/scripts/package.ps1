@@ -1,7 +1,9 @@
 # Usage: ./resources/scripts/package.ps1 -VersionNumber 1.0.0
 param(
   [Parameter(Mandatory=$true)]
-  [string]$VersionNumber
+  [string]$VersionNumber,
+
+  [switch]$RequireBuildArtifacts
 )
 
 function ExitOnError() {
@@ -85,7 +87,12 @@ function BuildExes() {
     $sourcePaths = $requiredExes | ForEach-Object { "$sourceDir/$_" }
 
     # Build for the target if the executables do not exist.
-    if (($sourcePaths | Where-Object { !(Test-Path $_) }).Count -gt 0) {
+    $missingPaths = @($sourcePaths | Where-Object { !(Test-Path $_ -PathType Leaf) })
+    if ($missingPaths.Count -gt 0) {
+      if ($RequireBuildArtifacts) {
+        throw "Build artifacts not found for target '$target': $($missingPaths -join ', ')"
+      }
+
       Write-Output "Build artifact not found for target '$target'. Building now..."
 
       cargo build --locked --release --target $target --features ui_access
