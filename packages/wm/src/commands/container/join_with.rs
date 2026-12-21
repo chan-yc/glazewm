@@ -345,19 +345,19 @@ mod tests {
     let (_event_loop, mut state) = mock_wm_state()?;
     let left = TilingWindow::mock().call();
     let right = TilingWindow::mock().call();
+    let outside = TilingWindow::mock().call();
     let floating = NonTilingWindow::mock().call();
     let workspace = Workspace::mock()
-      .tiling_containers(vec![left.clone().into()])
+      .tiling_containers(vec![
+        left.clone().into(),
+        right.clone().into(),
+        outside.clone().into(),
+      ])
       .call();
     attach_container(
       &floating.clone().into(),
       &workspace.clone().into(),
-      None,
-    )?;
-    attach_container(
-      &right.clone().into(),
-      &workspace.clone().into(),
-      None,
+      Some(1),
     )?;
     let monitor =
       Monitor::mock().workspaces(vec![workspace.clone()]).call();
@@ -369,9 +369,11 @@ mod tests {
 
     join_with(left.clone().into(), &Direction::Right, &mut state)?;
 
-    assert_eq!(left.parent(), right.parent());
-    assert_ne!(floating.parent(), left.parent());
-    assert_eq!(floating.parent(), Some(workspace.into()));
+    let group = left.parent().context("Missing group.")?;
+    assert!(group.as_split().is_some());
+    assert_eq!(right.parent(), Some(group));
+    assert_eq!(floating.parent(), Some(workspace.clone().into()));
+    assert_eq!(outside.parent(), Some(workspace.into()));
     Ok(())
   }
 
