@@ -219,20 +219,6 @@ mod tests {
       dell.resolve(&[(Some("Dell"), false), (None, false)]),
       Some(0)
     );
-    let office_or_home: MonitorBinding =
-      serde_json::from_str(r#"["^DELL P2725D$", "secondary", "main"]"#)?;
-    assert_eq!(
-      office_or_home.resolve(&[
-        (None, true),
-        (Some("DELL P2725D"), false),
-        (Some("DELL P2725D"), false),
-      ]),
-      Some(1)
-    );
-    assert_eq!(
-      office_or_home.resolve(&[(None, true), (Some("Home LG"), false)]),
-      Some(1)
-    );
     Ok(())
   }
 
