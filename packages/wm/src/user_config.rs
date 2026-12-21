@@ -495,7 +495,7 @@ mod tests {
     reconcile_workspace_bindings(&mut state, &config)?;
     assert_eq!(
       workspace.monitor().context("No monitor.")?.id(),
-      external.id()
+      laptop.id()
     );
     properties.friendly_name = Some("Other".into());
     external.set_native_properties(properties.clone());
