@@ -40,7 +40,7 @@
 > 
 > `secondary` applies only when two monitors are connected and one of them is primary.
 > 
-> `glazewm list-monitors` prints each index and a pattern you can paste. When a connected monitor has no friendly name, a pattern does not use the next selector.
+> `glazewm list-monitors` prints each index and a pattern you can paste. Monitors without a friendly name are skipped by pattern selectors, so later monitors and fallback selectors are still checked.
 > 
 > Quote a list that contains a space so it stays one argument.
 > 

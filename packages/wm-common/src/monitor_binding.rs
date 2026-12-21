@@ -99,7 +99,8 @@ impl MonitorBinding {
   /// Resolves preferences against monitors ordered from left to right.
   ///
   /// `secondary` matches only when exactly two monitors are connected and
-  /// one of them is primary. Returns `None` when no selector matches.
+  /// one of them is primary. Monitors without a friendly name are skipped
+  /// by pattern selectors. Returns `None` when no selector matches.
   #[must_use]
   pub fn resolve(
     &self,
@@ -126,19 +127,13 @@ impl MonitorBinding {
         }
         MonitorSelector::Secondary => None,
         MonitorSelector::Pattern(pattern) => {
-          let mut matched = None;
-          for (index, (name, _)) in monitors.iter().enumerate() {
-            match name {
-              Some(name) if !name.is_empty() && pattern.is_match(name) => {
-                matched = Some(index);
-                break;
-              }
-              // An earlier unknown name may be the real match.
-              None => return None,
-              Some(_) => {}
-            }
-          }
-          matched
+          monitors.iter().position(|(name, _)| {
+            // Skip unnamed displays (e.g. built-in panels on Windows) so
+            // later monitors and fallback selectors are still evaluated.
+            name.is_some_and(|name| {
+              !name.is_empty() && pattern.is_match(name)
+            })
+          })
         }
       };
       if resolved.is_some() {
@@ -209,7 +204,7 @@ mod tests {
       serde_json::from_str(r#"["office", "main"]"#)?;
     assert_eq!(
       fallback.resolve(&[(None, false), (Some("Laptop"), true)]),
-      None
+      Some(1)
     );
     assert_eq!(
       fallback.resolve(&[(Some("Other"), false), (Some("Laptop"), true)]),
@@ -218,7 +213,7 @@ mod tests {
     let dell: MonitorBinding = serde_json::from_str(r#""Dell""#)?;
     assert_eq!(
       dell.resolve(&[(None, false), (Some("Dell"), false)]),
-      None
+      Some(1)
     );
     assert_eq!(
       dell.resolve(&[(Some("Dell"), false), (None, false)]),
